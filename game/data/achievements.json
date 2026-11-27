@@ -1,0 +1,1568 @@
+{
+ "_note": "Steam achievements (none wired up yet; full table + icon list: docs/store/achievements.md). challenge: id in view/progress.gd CHALLENGES (unlock when Progress marks it done); challenge null: unlock when Progress._stat(stat) >= need. When Steamworks is added (e.g. GodotSteam), call Steam.setAchievement(api_name) + Steam.storeStats() there, and re-send every met one at startup so old saves catch up. api_name must never change once created on the partner site. name / description are the English defaults; loc holds the per-language strings (Steamworks language codes english, schinese, japanese), taken from game/data/locale where the challenge has them (loc_reviewed false: written for Steam only, have a native speaker check). hidden: secret until unlocked. icon_source: existing art to turn into the 256x256 JPG icons (null: needs new art).",
+ "achievements": [
+  {
+   "api_name": "ACH_FIRST_WIN",
+   "challenge": "first_win",
+   "stat": "wins",
+   "need": 1,
+   "name": "First Blood",
+   "description": "Win a fight",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Fighting",
+   "icon_source": "game/assets/badges/tier_easy.png",
+   "loc": {
+    "english": {
+     "name": "First Blood",
+     "description": "Win a fight"
+    },
+    "schinese": {
+     "name": "第一滴血",
+     "description": "赢下一场战斗"
+    },
+    "japanese": {
+     "name": "ファーストアタック",
+     "description": "戦いに勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_TUTORIAL",
+   "challenge": "tutorial",
+   "stat": "tutorial",
+   "need": 1,
+   "name": "Top of the Class",
+   "description": "Finish HOW TO PLAY",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Fighting",
+   "icon_source": "game/assets/menu/mode_howto.png",
+   "loc": {
+    "english": {
+     "name": "Top of the Class",
+     "description": "Finish HOW TO PLAY"
+    },
+    "schinese": {
+     "name": "优等生",
+     "description": "完成玩法教学"
+    },
+    "japanese": {
+     "name": "クラスの首席",
+     "description": "「遊び方」を最後までやる"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_PERFECT_1",
+   "challenge": "perfect_1",
+   "stat": "perfect_starts",
+   "need": 1,
+   "name": "Off the Line",
+   "description": "Land a perfect start (Attack right on GO)",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Fighting",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Off the Line",
+     "description": "Land a perfect start (Attack right on GO)"
+    },
+    "schinese": {
+     "name": "抢先出手",
+     "description": "打出一次完美开局（在 GO 的瞬间攻击）"
+    },
+    "japanese": {
+     "name": "ロケットスタート",
+     "description": "パーフェクトスタートを決める（GOぴったりで攻撃）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_CLOBBER_1",
+   "challenge": "clobber_1",
+   "stat": "pc_count",
+   "need": 1,
+   "name": "Stoned",
+   "description": "Go into Clobber Mode",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Fighting",
+   "icon_source": "game/assets/twists/twist_clobber.png",
+   "loc": {
+    "english": {
+     "name": "Stoned",
+     "description": "Go into Clobber Mode"
+    },
+    "schinese": {
+     "name": "石化了",
+     "description": "进入重击模式"
+    },
+    "japanese": {
+     "name": "ストーン全開",
+     "description": "クロバーモードになる"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_PC_ROUND",
+   "challenge": "pc_round",
+   "stat": "pc_round_wins",
+   "need": 1,
+   "name": "Stone Cold Finish",
+   "description": "Win a fight while in Clobber Mode",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Fighting",
+   "icon_source": "game/assets/stones/stone_star.png",
+   "loc": {
+    "english": {
+     "name": "Stone Cold Finish",
+     "description": "Win a fight while in Clobber Mode"
+    },
+    "schinese": {
+     "name": "冷酷终结",
+     "description": "在重击模式中赢下战斗"
+    },
+    "japanese": {
+     "name": "ストーン・コールド・フィニッシュ",
+     "description": "クロバーモード中に戦いに勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_BURST_KO",
+   "challenge": "burst_ko",
+   "stat": "ko_burst",
+   "need": 1,
+   "name": "Burst Finish",
+   "description": "KO someone with a Clobber Burst",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Fighting",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Burst Finish",
+     "description": "KO someone with a Clobber Burst"
+    },
+    "schinese": {
+     "name": "爆发终结",
+     "description": "用重击爆发KO对手"
+    },
+    "japanese": {
+     "name": "バーストフィニッシュ",
+     "description": "クロバーバーストで誰かをKOする"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_MINE_KO",
+   "challenge": "mine_ko",
+   "stat": "ko_mine",
+   "need": 1,
+   "name": "Watch Your Step",
+   "description": "KO someone with a mine",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Fighting",
+   "icon_source": "game/assets/items/mine.png",
+   "loc": {
+    "english": {
+     "name": "Watch Your Step",
+     "description": "KO someone with a mine"
+    },
+    "schinese": {
+     "name": "小心脚下",
+     "description": "用地雷KO对手"
+    },
+    "japanese": {
+     "name": "足元に注意",
+     "description": "地雷で誰かをKOする"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_CRATE_KO",
+   "challenge": "crate_ko",
+   "stat": "ko_crate",
+   "need": 1,
+   "name": "Special Delivery",
+   "description": "KO someone with a thrown crate or barrel",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Fighting",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Special Delivery",
+     "description": "KO someone with a thrown crate or barrel"
+    },
+    "schinese": {
+     "name": "特快专递",
+     "description": "用扔出的木箱或木桶KO对手"
+    },
+    "japanese": {
+     "name": "特別配達",
+     "description": "投げた木箱かタルで誰かをKOする"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_HAZARD_KO",
+   "challenge": "hazard_ko",
+   "stat": "ko_hazard",
+   "need": 1,
+   "name": "Let the Stage Do It",
+   "description": "A foe you hit in the last 3 s is KO'd by a stage hazard",
+   "hidden": true,
+   "tier": "medium",
+   "group": "Fighting",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Let the Stage Do It",
+     "description": "A foe you hit in the last 3 s is KO'd by a stage hazard"
+    },
+    "schinese": {
+     "name": "借刀杀人",
+     "description": "你3秒内打中的敌人被场地机关KO"
+    },
+    "japanese": {
+     "name": "ステージに任せる",
+     "description": "3秒以内に攻撃した敵がステージギミックでKOされる"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_HAT_TRICK",
+   "challenge": "hat_trick",
+   "stat": "hat_tricks",
+   "need": 1,
+   "name": "Hat Trick",
+   "description": "Score 3 KOs in one fight",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Fighting",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Hat Trick",
+     "description": "Score 3 KOs in one fight"
+    },
+    "schinese": {
+     "name": "帽子戏法",
+     "description": "一场战斗中取得3次KO"
+    },
+    "japanese": {
+     "name": "ハットトリック",
+     "description": "1回の戦いで3KOを決める"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_KOS_100",
+   "challenge": "kos_100",
+   "stat": "kos",
+   "need": 100,
+   "name": "Knockout Artist",
+   "description": "Score 100 KOs",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Fighting",
+   "icon_source": "game/assets/items/hammer.png",
+   "loc": {
+    "english": {
+     "name": "Knockout Artist",
+     "description": "Score 100 KOs"
+    },
+    "schinese": {
+     "name": "KO大师",
+     "description": "取得100次KO"
+    },
+    "japanese": {
+     "name": "KOアーティスト",
+     "description": "100KOを達成"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_FLAWLESS",
+   "challenge": "flawless",
+   "stat": "flawless",
+   "need": 1,
+   "name": "Flawless",
+   "description": "Win a fight without losing any life",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Fighting",
+   "icon_source": "game/assets/items/shield.png",
+   "loc": {
+    "english": {
+     "name": "Flawless",
+     "description": "Win a fight without losing any life"
+    },
+    "schinese": {
+     "name": "完美无瑕",
+     "description": "不损失任何体力赢下一场战斗"
+    },
+    "japanese": {
+     "name": "完全勝利",
+     "description": "ライフを失わずに戦いに勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_WIN_6_FIGHTERS",
+   "challenge": "win_6_fighters",
+   "stat": "fighters_won",
+   "need": 6,
+   "name": "Versatile",
+   "description": "Win a fight with 6 different fighters",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Roster",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Versatile",
+     "description": "Win a fight with 6 different fighters"
+    },
+    "schinese": {
+     "name": "全能选手",
+     "description": "用6名不同的斗士赢下战斗"
+    },
+    "japanese": {
+     "name": "万能",
+     "description": "6人の異なるファイターで勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_WIN_ALL",
+   "challenge": "win_all",
+   "stat": "fighters_won",
+   "need": 12,
+   "name": "Roster Master",
+   "description": "Win a fight with all 12 fighters",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Roster",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Roster Master",
+     "description": "Win a fight with all 12 fighters"
+    },
+    "schinese": {
+     "name": "全员精通",
+     "description": "用全部12名斗士各赢一场战斗"
+    },
+    "japanese": {
+     "name": "全ファイター制覇",
+     "description": "12人全員のファイターで勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ENDINGS_3",
+   "challenge": "endings_3",
+   "stat": "endings",
+   "need": 3,
+   "name": "Storyteller",
+   "description": "See 3 different endings",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Roster",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Storyteller",
+     "description": "See 3 different endings"
+    },
+    "schinese": {
+     "name": "说书人",
+     "description": "看过3个不同的结局"
+    },
+    "japanese": {
+     "name": "語り部",
+     "description": "3種類のエンディングを見る"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ENDINGS_ALL",
+   "challenge": "endings_all",
+   "stat": "endings",
+   "need": 12,
+   "name": "The Whole Story",
+   "description": "See all 12 endings",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Roster",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "The Whole Story",
+     "description": "See all 12 endings"
+    },
+    "schinese": {
+     "name": "完整的故事",
+     "description": "看过全部12个结局"
+    },
+    "japanese": {
+     "name": "すべての物語",
+     "description": "12種類すべてのエンディングを見る"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ARCADE_CLEAR",
+   "challenge": "arcade_clear",
+   "stat": "arcade_clears",
+   "need": 1,
+   "name": "Champion",
+   "description": "Clear the Arcade",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Arcade",
+   "icon_source": "game/assets/menu/mode_arcade.png",
+   "loc": {
+    "english": {
+     "name": "Champion",
+     "description": "Clear the Arcade"
+    },
+    "schinese": {
+     "name": "冠军",
+     "description": "通关街机模式"
+    },
+    "japanese": {
+     "name": "チャンピオン",
+     "description": "アーケードをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ARCADE_HEAVY",
+   "challenge": "arcade_heavy",
+   "stat": "arcade_clears_heavy",
+   "need": 1,
+   "name": "Heavyweight Title",
+   "description": "Clear the Arcade with a heavy fighter",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Arcade",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Heavyweight Title",
+     "description": "Clear the Arcade with a heavy fighter"
+    },
+    "schinese": {
+     "name": "重量级冠军",
+     "description": "用重型斗士通关街机模式"
+    },
+    "japanese": {
+     "name": "ヘビー級タイトル",
+     "description": "重量級ファイターでアーケードをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ARCADE_QUICK",
+   "challenge": "arcade_quick",
+   "stat": "arcade_clears_quick",
+   "need": 1,
+   "name": "Featherweight Title",
+   "description": "Clear the Arcade with a quick fighter",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Arcade",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Featherweight Title",
+     "description": "Clear the Arcade with a quick fighter"
+    },
+    "schinese": {
+     "name": "轻量级冠军",
+     "description": "用敏捷型斗士通关街机模式"
+    },
+    "japanese": {
+     "name": "フェザー級タイトル",
+     "description": "スピード型ファイターでアーケードをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ARCADE_A",
+   "challenge": "arcade_a",
+   "stat": "arcade_rank_a",
+   "need": 1,
+   "name": "Grade A",
+   "description": "Clear the Arcade with an A rank or better",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Arcade",
+   "icon_source": "game/assets/badges/tier_medium.png",
+   "loc": {
+    "english": {
+     "name": "Grade A",
+     "description": "Clear the Arcade with an A rank or better"
+    },
+    "schinese": {
+     "name": "A级成绩",
+     "description": "以A级或更高评级通关街机模式"
+    },
+    "japanese": {
+     "name": "Aランク",
+     "description": "Aランク以上でアーケードをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ARCADE_S",
+   "challenge": "arcade_s",
+   "stat": "arcade_rank_s",
+   "need": 1,
+   "name": "S-Class",
+   "description": "Clear the Arcade with an S rank",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Arcade",
+   "icon_source": "game/assets/badges/tier_hard.png",
+   "loc": {
+    "english": {
+     "name": "S-Class",
+     "description": "Clear the Arcade with an S rank"
+    },
+    "schinese": {
+     "name": "S级",
+     "description": "以S级评级通关街机模式"
+    },
+    "japanese": {
+     "name": "Sクラス",
+     "description": "Sランクでアーケードをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ONE_CREDIT",
+   "challenge": "one_credit",
+   "stat": "arcade_no_continue",
+   "need": 1,
+   "name": "One Credit",
+   "description": "Clear the Arcade without a continue",
+   "hidden": true,
+   "tier": "hard",
+   "group": "Arcade",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "One Credit",
+     "description": "Clear the Arcade without a continue"
+    },
+    "schinese": {
+     "name": "一币通关",
+     "description": "不续关通关街机模式"
+    },
+    "japanese": {
+     "name": "ワンクレジット",
+     "description": "コンティニューなしでアーケードをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_COOP_CLEAR",
+   "challenge": "coop_clear",
+   "stat": "coop_clears",
+   "need": 1,
+   "name": "Better Together",
+   "description": "Clear the Arcade in co-op (two players)",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Arcade",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Better Together",
+     "description": "Clear the Arcade in co-op (two players)"
+    },
+    "schinese": {
+     "name": "齐心协力",
+     "description": "合作通关街机模式（两名玩家）"
+    },
+    "japanese": {
+     "name": "ふたりなら強い",
+     "description": "協力プレイ（2人）でアーケードをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_REMIX_CLEAR",
+   "challenge": "remix_clear",
+   "stat": "remix_clears",
+   "need": 1,
+   "name": "Remixed",
+   "description": "Clear Arcade Remix (opens after your first Arcade clear)",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Arcade",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Remixed",
+     "description": "Clear Arcade Remix (opens after your first Arcade clear)"
+    },
+    "schinese": {
+     "name": "重混达人",
+     "description": "通关重混版街机模式（首次通关街机模式后开放）"
+    },
+    "japanese": {
+     "name": "リミックス済み",
+     "description": "アーケードリミックスをクリア（初めてのアーケードクリアで解放）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_REMIX_ONE_CREDIT",
+   "challenge": "remix_one_credit",
+   "stat": "remix_no_continue",
+   "need": 1,
+   "name": "Encore!",
+   "description": "Clear Arcade Remix without a continue",
+   "hidden": true,
+   "tier": "hard",
+   "group": "Arcade",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Encore!",
+     "description": "Clear Arcade Remix without a continue"
+    },
+    "schinese": {
+     "name": "安可！",
+     "description": "不续关通关重混版街机模式"
+    },
+    "japanese": {
+     "name": "アンコール！",
+     "description": "コンティニューなしでアーケードリミックスをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_GAUNTLET",
+   "challenge": "gauntlet",
+   "stat": "boss_gauntlet",
+   "need": 1,
+   "name": "Clockwork Cleared",
+   "description": "Beat the Clockwork Gauntlet",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Bosses",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Clockwork Cleared",
+     "description": "Beat the Clockwork Gauntlet"
+    },
+    "schinese": {
+     "name": "发条破解",
+     "description": "击败发条连战"
+    },
+    "japanese": {
+     "name": "時計仕掛け突破",
+     "description": "時計仕掛けの試練を突破する"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_COLOSSUS",
+   "challenge": "colossus",
+   "stat": "boss_colossus",
+   "need": 1,
+   "name": "Scrap Metal",
+   "description": "Beat the Brass Colossus",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Bosses",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Scrap Metal",
+     "description": "Beat the Brass Colossus"
+    },
+    "schinese": {
+     "name": "废铁",
+     "description": "击败黄铜巨像"
+    },
+    "japanese": {
+     "name": "くず鉄",
+     "description": "ブラス・コロッサスを倒す"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_IDOL",
+   "challenge": "idol",
+   "stat": "boss_idol",
+   "need": 1,
+   "name": "Sunset",
+   "description": "Beat the Sun Idol",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Bosses",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Sunset",
+     "description": "Beat the Sun Idol"
+    },
+    "schinese": {
+     "name": "日落",
+     "description": "击败太阳神像"
+    },
+    "japanese": {
+     "name": "夕暮れ",
+     "description": "太陽の像を倒す"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_IDOL_ALLY",
+   "challenge": "idol_ally",
+   "stat": "idol_ally",
+   "need": 1,
+   "name": "No One Left Behind",
+   "description": "Beat the Sun Idol without your ally being KO'd",
+   "hidden": true,
+   "tier": "hard",
+   "group": "Bosses",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "No One Left Behind",
+     "description": "Beat the Sun Idol without your ally being KO'd"
+    },
+    "schinese": {
+     "name": "一个都不能少",
+     "description": "在队友未被KO的情况下击败太阳神像"
+    },
+    "japanese": {
+     "name": "誰も置いていかない",
+     "description": "味方がKOされずに太陽の像を倒す"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_BOSSRUSH",
+   "challenge": "bossrush",
+   "stat": "bossrush_clears",
+   "need": 1,
+   "name": "Boss Rusher",
+   "description": "Clear Boss Rush",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Bosses",
+   "icon_source": "game/assets/menu/mode_bossrush.png",
+   "loc": {
+    "english": {
+     "name": "Boss Rusher",
+     "description": "Clear Boss Rush"
+    },
+    "schinese": {
+     "name": "头目猎手",
+     "description": "通关头目连战"
+    },
+    "japanese": {
+     "name": "ボスラッシャー",
+     "description": "ボスラッシュをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_SURVIVAL_5",
+   "challenge": "survival_5",
+   "stat": "survival_best_run",
+   "need": 5,
+   "name": "Survivor",
+   "description": "Win 5 fights in one Survival run",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Survival",
+   "icon_source": "game/assets/menu/mode_survival.png",
+   "loc": {
+    "english": {
+     "name": "Survivor",
+     "description": "Win 5 fights in one Survival run"
+    },
+    "schinese": {
+     "name": "幸存者",
+     "description": "在一次生存模式中赢下5场"
+    },
+    "japanese": {
+     "name": "サバイバー",
+     "description": "1回のサバイバルで5勝する"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_SURVIVAL_10",
+   "challenge": "survival_10",
+   "stat": "survival_best_run",
+   "need": 10,
+   "name": "Iron Will",
+   "description": "Win 10 fights in one Survival run",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Survival",
+   "icon_source": "game/assets/adventure/relic_second_wind.png",
+   "loc": {
+    "english": {
+     "name": "Iron Will",
+     "description": "Win 10 fights in one Survival run"
+    },
+    "schinese": {
+     "name": "钢铁意志",
+     "description": "在一次生存模式中赢下10场"
+    },
+    "japanese": {
+     "name": "鉄の意志",
+     "description": "1回のサバイバルで10勝する"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_SURVIVAL_15",
+   "challenge": "survival_15",
+   "stat": "survival_best_run",
+   "need": 15,
+   "name": "Unbreakable",
+   "description": "Win 15 fights in one Survival run",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Survival",
+   "icon_source": "game/assets/adventure/relic_phoenix.png",
+   "loc": {
+    "english": {
+     "name": "Unbreakable",
+     "description": "Win 15 fights in one Survival run"
+    },
+    "schinese": {
+     "name": "坚不可摧",
+     "description": "在一次生存模式中赢下15场"
+    },
+    "japanese": {
+     "name": "不壊",
+     "description": "1回のサバイバルで15勝する"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_TRIAL_RUN",
+   "challenge": "trial_run",
+   "stat": "trial_fighters",
+   "need": 1,
+   "name": "Trial Run",
+   "description": "Finish all the combo trials for one fighter (Training)",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Training",
+   "icon_source": "game/assets/menu/mode_training.png",
+   "loc": {
+    "english": {
+     "name": "Trial Run",
+     "description": "Finish all the combo trials for one fighter (Training)"
+    },
+    "schinese": {
+     "name": "试炼通关",
+     "description": "完成一名角色的全部连招试炼（训练）"
+    },
+    "japanese": {
+     "name": "トライアルラン",
+     "description": "1人のファイターでコンボトライアルをすべて達成する（トレーニング）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_COMBO_10",
+   "challenge": "combo_10",
+   "stat": "tr_combo_best",
+   "need": 10,
+   "name": "Ten Hit Wonder",
+   "description": "A 10-hit combo in Training",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Training",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Ten Hit Wonder",
+     "description": "A 10-hit combo in Training"
+    },
+    "schinese": {
+     "name": "十连奇才",
+     "description": "在训练中打出10连击"
+    },
+    "japanese": {
+     "name": "10ヒットの達人",
+     "description": "トレーニングで10ヒットコンボ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_COMBO_15",
+   "challenge": "combo_15",
+   "stat": "tr_combo_best",
+   "need": 15,
+   "name": "Combo Artist",
+   "description": "A 15-hit combo in Training",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Training",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Combo Artist",
+     "description": "A 15-hit combo in Training"
+    },
+    "schinese": {
+     "name": "连击艺术家",
+     "description": "在训练中打出15连击"
+    },
+    "japanese": {
+     "name": "コンボアーティスト",
+     "description": "トレーニングで15ヒットコンボ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_DAILY_PLAY",
+   "challenge": "daily_play",
+   "stat": "daily_played",
+   "need": 1,
+   "name": "Daily Visitor",
+   "description": "Play a Daily Brawl",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Daily",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Daily Visitor",
+     "description": "Play a Daily Brawl"
+    },
+    "schinese": {
+     "name": "每日访客",
+     "description": "玩一次每日乱斗"
+    },
+    "japanese": {
+     "name": "毎日の訪問者",
+     "description": "デイリーバトルをプレイ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_DAILY_BEAT",
+   "challenge": "daily_beat",
+   "stat": "daily_days",
+   "need": 1,
+   "name": "Daily Champion",
+   "description": "Beat the Daily Brawl (all 3 fights)",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Daily",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Daily Champion",
+     "description": "Beat the Daily Brawl (all 3 fights)"
+    },
+    "schinese": {
+     "name": "每日冠军",
+     "description": "通关每日乱斗（全部3场）"
+    },
+    "japanese": {
+     "name": "デイリーチャンピオン",
+     "description": "デイリーバトルを制覇する（3戦すべて）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_VS_10",
+   "challenge": "vs_10",
+   "stat": "vs_matches",
+   "need": 10,
+   "name": "Couch Regular",
+   "description": "Play 10 Versus matches (couch play counts)",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Versus",
+   "icon_source": "game/assets/menu/mode_versus.png",
+   "loc": {
+    "english": {
+     "name": "Couch Regular",
+     "description": "Play 10 Versus matches (couch play counts)"
+    },
+    "schinese": {
+     "name": "沙发常客",
+     "description": "进行10场对战（本地同屏也算）"
+    },
+    "japanese": {
+     "name": "ソファの常連",
+     "description": "対戦を10試合プレイ（ローカル対戦も含む）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_VS_100",
+   "challenge": "vs_100",
+   "stat": "vs_matches",
+   "need": 100,
+   "name": "Living Room Legend",
+   "description": "Play 100 Versus matches",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Versus",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Living Room Legend",
+     "description": "Play 100 Versus matches"
+    },
+    "schinese": {
+     "name": "客厅传奇",
+     "description": "进行100场对战"
+    },
+    "japanese": {
+     "name": "リビングの伝説",
+     "description": "対戦を100試合プレイ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_TEAM_WIN",
+   "challenge": "team_win",
+   "stat": "team_wins",
+   "need": 1,
+   "name": "Tag Team",
+   "description": "Win a team battle",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Versus",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Tag Team",
+     "description": "Win a team battle"
+    },
+    "schinese": {
+     "name": "双人组合",
+     "description": "赢下一场组队战"
+    },
+    "japanese": {
+     "name": "タッグチーム",
+     "description": "チーム戦に勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_FFA4_WIN",
+   "challenge": "ffa4_win",
+   "stat": "ffa4_wins",
+   "need": 1,
+   "name": "Last One Standing",
+   "description": "Win a four-fighter free-for-all",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Versus",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Last One Standing",
+     "description": "Win a four-fighter free-for-all"
+    },
+    "schinese": {
+     "name": "最后的胜者",
+     "description": "赢下一场四人混战"
+    },
+    "japanese": {
+     "name": "ラストワンスタンディング",
+     "description": "4人バトルロイヤルで勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_KEEPER_WIN",
+   "challenge": "keeper_win",
+   "stat": "keeper_wins",
+   "need": 1,
+   "name": "Finders Keepers",
+   "description": "Win a round of Stone Keeper",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Party modes",
+   "icon_source": "game/assets/stones/stone_ring.png",
+   "loc": {
+    "english": {
+     "name": "Finders Keepers",
+     "description": "Win a round of Stone Keeper"
+    },
+    "schinese": {
+     "name": "谁捡到归谁",
+     "description": "在宝石守护者中赢下一回合"
+    },
+    "japanese": {
+     "name": "拾った者勝ち",
+     "description": "ストーンキーパーでラウンドに勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_KEEPER_100",
+   "challenge": "keeper_100",
+   "stat": "keeper_best",
+   "need": 100,
+   "name": "Hoarder",
+   "description": "Score 100 points in one round of Stone Keeper",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Party modes",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Hoarder",
+     "description": "Score 100 points in one round of Stone Keeper"
+    },
+    "schinese": {
+     "name": "囤积狂",
+     "description": "在一回合宝石守护者中拿到100分"
+    },
+    "japanese": {
+     "name": "ため込み屋",
+     "description": "ストーンキーパーの1ラウンドで100点獲得"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_HILL_WIN",
+   "challenge": "hill_win",
+   "stat": "hill_wins",
+   "need": 1,
+   "name": "King of the Hill",
+   "description": "Win a round of King of the Hill",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Party modes",
+   "icon_source": "game/assets/stones/stone_peak.png",
+   "loc": {
+    "english": {
+     "name": "King of the Hill",
+     "description": "Win a round of King of the Hill"
+    },
+    "schinese": {
+     "name": "山丘之王",
+     "description": "在山丘之王中赢下一回合"
+    },
+    "japanese": {
+     "name": "キング・オブ・ザ・ヒル",
+     "description": "キング・オブ・ザ・ヒルでラウンドに勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_HILL_80",
+   "challenge": "hill_80",
+   "stat": "hill_best",
+   "need": 80,
+   "name": "Squatter",
+   "description": "Score 80 points in one round of King of the Hill",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Party modes",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Squatter",
+     "description": "Score 80 points in one round of King of the Hill"
+    },
+    "schinese": {
+     "name": "钉子户",
+     "description": "在一回合山丘之王中拿到80分"
+    },
+    "japanese": {
+     "name": "居座り屋",
+     "description": "キング・オブ・ザ・ヒルの1ラウンドで80点獲得"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_BOMB_WIN",
+   "challenge": "bomb_win",
+   "stat": "bombtag_wins",
+   "need": 1,
+   "name": "Hot Potato",
+   "description": "Win a round of Bomb Tag",
+   "hidden": false,
+   "tier": "easy",
+   "group": "Party modes",
+   "icon_source": "game/assets/items/bomb.png",
+   "loc": {
+    "english": {
+     "name": "Hot Potato",
+     "description": "Win a round of Bomb Tag"
+    },
+    "schinese": {
+     "name": "烫手山芋",
+     "description": "在炸弹传递中赢下一回合"
+    },
+    "japanese": {
+     "name": "熱々ポテト",
+     "description": "ボムタッチでラウンドに勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_BOMB_5",
+   "challenge": "bomb_5",
+   "stat": "bombtag_wins",
+   "need": 5,
+   "name": "Cool Under Fire",
+   "description": "Win 5 rounds of Bomb Tag",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Party modes",
+   "icon_source": "game/assets/items/cyclone_bomb.png",
+   "loc": {
+    "english": {
+     "name": "Cool Under Fire",
+     "description": "Win 5 rounds of Bomb Tag"
+    },
+    "schinese": {
+     "name": "临危不乱",
+     "description": "在炸弹传递中赢下5个回合"
+    },
+    "japanese": {
+     "name": "冷静沈着",
+     "description": "ボムタッチで5ラウンド勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ADV_CLEAR",
+   "challenge": "adv_clear",
+   "stat": "adv_clears",
+   "need": 1,
+   "name": "World Traveller",
+   "description": "Finish an Adventure (beat the Eclipse Idol)",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Adventure",
+   "icon_source": "game/assets/menu/mode_adventure.png",
+   "loc": {
+    "english": {
+     "name": "World Traveller",
+     "description": "Finish an Adventure (beat the Eclipse Idol)"
+    },
+    "schinese": {
+     "name": "环球旅行家",
+     "description": "完成一次冒险（击败日蚀神像）"
+    },
+    "japanese": {
+     "name": "世界旅行者",
+     "description": "アドベンチャーを最後までクリア（エクリプス・アイドルを倒す）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ADV_HEROIC",
+   "challenge": "adv_heroic",
+   "stat": "adv_heroic_clears",
+   "need": 1,
+   "name": "Heroic Journey",
+   "description": "Finish a Heroic Adventure (opens after your first clear)",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Adventure",
+   "icon_source": "game/assets/adventure/node_final.png",
+   "loc": {
+    "english": {
+     "name": "Heroic Journey",
+     "description": "Finish a Heroic Adventure (opens after your first clear)"
+    },
+    "schinese": {
+     "name": "英雄之旅",
+     "description": "完成一次英雄之旅（首次通关后开启）"
+    },
+    "japanese": {
+     "name": "英雄の旅",
+     "description": "英雄のアドベンチャーをクリア（初クリア後に解放）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ADV_KITS",
+   "challenge": "adv_kits",
+   "stat": "adv_kits",
+   "need": 3,
+   "name": "Old Hand",
+   "description": "Finish an Adventure with 3 different starting kits",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Adventure",
+   "icon_source": "game/assets/adventure/relic_quartermaster.png",
+   "loc": {
+    "english": {
+     "name": "Old Hand",
+     "description": "Finish an Adventure with 3 different starting kits"
+    },
+    "schinese": {
+     "name": "老手",
+     "description": "用3套不同的起始装备完成冒险"
+    },
+    "japanese": {
+     "name": "古強者",
+     "description": "3種類のスターターキットでアドベンチャーをクリア"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ADV_MIX_ALL",
+   "challenge": "adv_mix_all",
+   "stat": "adv_recipes",
+   "need": 16,
+   "name": "Bench Master",
+   "description": "Find every Adventure mixing recipe (16)",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Adventure",
+   "icon_source": "game/assets/adventure/relic_tinker_kit.png",
+   "loc": {
+    "english": {
+     "name": "Bench Master",
+     "description": "Find every Adventure mixing recipe (16)"
+    },
+    "schinese": {
+     "name": "工作台大师",
+     "description": "找到冒险模式的全部合成配方（16个）"
+    },
+    "japanese": {
+     "name": "作業台の達人",
+     "description": "アドベンチャーの合成レシピをすべて見つける（16）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_ADV_250K",
+   "challenge": "adv_250k",
+   "stat": "adv_best_score",
+   "need": 250000,
+   "name": "Legendary Journey",
+   "description": "Score 250,000 in one Adventure",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Adventure",
+   "icon_source": "game/assets/adventure/relic_treasure_map.png",
+   "loc": {
+    "english": {
+     "name": "Legendary Journey",
+     "description": "Score 250,000 in one Adventure"
+    },
+    "schinese": {
+     "name": "传奇旅程",
+     "description": "单次冒险得分达到250,000"
+    },
+    "japanese": {
+     "name": "伝説の旅",
+     "description": "1回のアドベンチャーで250,000点を獲得"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_MASTERY_4",
+   "challenge": "mastery_4",
+   "stat": "mastery_best",
+   "need": 4,
+   "name": "Specialist",
+   "description": "Reach mastery level 4 with one fighter",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Mastery",
+   "icon_source": "game/assets/badges/medal_silver.png",
+   "loc": {
+    "english": {
+     "name": "Specialist",
+     "description": "Reach mastery level 4 with one fighter"
+    },
+    "schinese": {
+     "name": "专精者",
+     "description": "单名斗士精通等级达到4级"
+    },
+    "japanese": {
+     "name": "スペシャリスト",
+     "description": "1人のファイターで熟練度レベル4に到達"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_MASTERY_MAX",
+   "challenge": "mastery_max",
+   "stat": "mastery_best",
+   "need": 8,
+   "name": "True Master",
+   "description": "Max out one fighter's mastery (level 8)",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Mastery",
+   "icon_source": "game/assets/badges/medal_prism.png",
+   "loc": {
+    "english": {
+     "name": "True Master",
+     "description": "Max out one fighter's mastery (level 8)"
+    },
+    "schinese": {
+     "name": "真正的大师",
+     "description": "将一名斗士精通练满（8级）"
+    },
+    "japanese": {
+     "name": "真のマスター",
+     "description": "1人のファイターの熟練度を最大にする（レベル8）"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_MASTERY_20",
+   "challenge": "mastery_20",
+   "stat": "mastery_total",
+   "need": 20,
+   "name": "Well Rounded",
+   "description": "Earn 20 mastery levels across the roster",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Mastery",
+   "icon_source": "game/assets/badges/medal_gold.png",
+   "loc": {
+    "english": {
+     "name": "Well Rounded",
+     "description": "Earn 20 mastery levels across the roster"
+    },
+    "schinese": {
+     "name": "面面俱到",
+     "description": "全体斗士累计获得20个精通等级"
+    },
+    "japanese": {
+     "name": "バランス型",
+     "description": "全ファイター合計で熟練度20レベルに到達する"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_CHALLENGES_30",
+   "challenge": "challenges_30",
+   "stat": "challenges",
+   "need": 30,
+   "name": "Overachiever",
+   "description": "Complete 30 other challenges",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Meta",
+   "icon_source": null,
+   "loc": {
+    "english": {
+     "name": "Overachiever",
+     "description": "Complete 30 other challenges"
+    },
+    "schinese": {
+     "name": "完美主义者",
+     "description": "完成其他30个挑战"
+    },
+    "japanese": {
+     "name": "頑張り屋",
+     "description": "ほかのチャレンジを30個達成する"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_KOS_1000",
+   "challenge": null,
+   "stat": "kos",
+   "need": 1000,
+   "name": "Thousand Fists",
+   "description": "Score 1,000 KOs",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Fighting",
+   "icon_source": "game/assets/items/rocket_hammer.png",
+   "loc_reviewed": false,
+   "loc": {
+    "english": {
+     "name": "Thousand Fists",
+     "description": "Score 1,000 KOs"
+    },
+    "schinese": {
+     "name": "千拳",
+     "description": "取得1000次KO"
+    },
+    "japanese": {
+     "name": "千の拳",
+     "description": "1000KOを達成"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_WINS_250",
+   "challenge": null,
+   "stat": "wins",
+   "need": 250,
+   "name": "Seasoned Brawler",
+   "description": "Win 250 fights",
+   "hidden": false,
+   "tier": "hard",
+   "group": "Fighting",
+   "icon_source": "game/assets/badges/medal_bronze.png",
+   "loc_reviewed": false,
+   "loc": {
+    "english": {
+     "name": "Seasoned Brawler",
+     "description": "Win 250 fights"
+    },
+    "schinese": {
+     "name": "身经百战",
+     "description": "赢下250场战斗"
+    },
+    "japanese": {
+     "name": "歴戦の猛者",
+     "description": "250回勝つ"
+    }
+   }
+  },
+  {
+   "api_name": "ACH_PARTY_PTS_1000",
+   "challenge": null,
+   "stat": "party_pts",
+   "need": 1000,
+   "name": "Life of the Party",
+   "description": "Score 1,000 points in party modes",
+   "hidden": false,
+   "tier": "medium",
+   "group": "Party modes",
+   "icon_source": null,
+   "loc_reviewed": false,
+   "loc": {
+    "english": {
+     "name": "Life of the Party",
+     "description": "Score 1,000 points in party modes"
+    },
+    "schinese": {
+     "name": "派对之魂",
+     "description": "在派对模式中共得1000分"
+    },
+    "japanese": {
+     "name": "パーティーの主役",
+     "description": "パーティーモードで1000点獲得"
+    }
+   }
+  }
+ ]
+}

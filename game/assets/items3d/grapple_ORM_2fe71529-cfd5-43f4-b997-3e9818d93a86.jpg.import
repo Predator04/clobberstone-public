@@ -1,0 +1,44 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://bg80n0t58r0id"
+path.s3tc="res://.godot/imported/grapple_ORM_2fe71529-cfd5-43f4-b997-3e9818d93a86.jpg-23da488191602f611013a4896f2ff328.s3tc.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "15b379e65457975927d95864dc6174bc"
+}
+
+[deps]
+
+source_file="res://assets/items3d/grapple_ORM_2fe71529-cfd5-43f4-b997-3e9818d93a86.jpg"
+dest_files=["res://.godot/imported/grapple_ORM_2fe71529-cfd5-43f4-b997-3e9818d93a86.jpg-23da488191602f611013a4896f2ff328.s3tc.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/channel_remap/red=0
+process/channel_remap/green=1
+process/channel_remap/blue=2
+process/channel_remap/alpha=3
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=1024
+detect_3d/compress_to=1

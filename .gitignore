@@ -1,0 +1,11 @@
+# Godot's import cache, builds, and things each developer supplies or makes locally
+.godot/
+/build/
+__pycache__/
+*.pyc
+/tools/Godot_*.exe
+/tools/templates/
+/tools/full_test_tmp/
+/tools/*_log.txt
+/tools/*_summary.txt
+/tools/*_report*.txt

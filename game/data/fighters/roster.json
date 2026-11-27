@@ -1,0 +1,17 @@
+{
+  "_note": "Select-screen order (fast set, then heavy set). To add a fighter: put <id>.json in this folder and add the id here. corvo.json / gully.json are the original two (the templates); they are off the roster.",
+  "fighters": [
+    "zazzy",
+    "snapdragon",
+    "kit",
+    "ribbit",
+    "luna",
+    "tempo",
+    "bruno",
+    "mammoth",
+    "tiki",
+    "crabhammer",
+    "grizzle",
+    "dozer"
+  ]
+}

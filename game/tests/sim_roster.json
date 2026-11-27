@@ -1,0 +1,4 @@
+{
+  "_note": "Fixed roster for the sim tests: the two templates, corvo (fast set) and gully (heavy set), whose stats the tests were written against.",
+  "fighters": ["corvo", "gully"]
+}

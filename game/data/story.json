@@ -1,0 +1,69 @@
+{
+ "_note": "Arcade story beats (view/story.gd). opening: shown under the line-up before the first Arcade fight. rival: the fighter who turns up in the last free-for-all (main.gd RIVAL_ARCADE); line: what this fighter says to their rival there. first: this fighter's line opens the exchange (the rival's line is the answer), whoever the player is. Not part of the fighter files, so changing the words never touches the online / replay signature.",
+ "zazzy": {
+  "opening": "One parcel, marked SUN IDOL, TOP OF THE WORLD. Delivery slot: this afternoon. Zazzy has never been late.",
+  "rival": "bruno",
+  "line": "Still warming up, Boilerbelly? I've lapped you twice.",
+  "first": true
+ },
+ "snapdragon": {
+  "opening": "The Knights of the Round Kettle have never let a lizard in. Sir Snapdragon means to bring them a crown they can't refuse.",
+  "rival": "ribbit",
+  "line": "A lance outreaches an epee, Marquis. Simple geometry.",
+  "first": true
+ },
+ "kit": {
+  "opening": "The Round-the-Clouds Derby is a month away and Kit's little plane needs bigger propellers. She has heard the Brass Colossus has four.",
+  "rival": "crabhammer",
+  "line": "Ships are just planes that gave up, Captain.",
+  "first": true
+ },
+ "ribbit": {
+  "opening": "The Lily Court has asked for a gift worthy of the pond. The Marquis has promised it the sun.",
+  "rival": "snapdragon",
+  "line": "And a frog outjumps a kettle, mon ami."
+ },
+ "luna": {
+  "opening": "The big top's lights went out last winter. Luna has heard of a moonstone bright enough to light it for good.",
+  "rival": "tempo",
+  "line": "No net, no key, no strings. Can you say the same?",
+  "first": true
+ },
+ "tempo": {
+  "opening": "Her key has been wound for one more dance. Tempo wants the biggest stage in the world before it runs down.",
+  "rival": "luna",
+  "line": "I never miss a step. You only have to miss one."
+ },
+ "bruno": {
+  "opening": "Winter is coming to the harbour and Bruno's furnace is burning low. Somewhere out there is a brass heart that never goes cold.",
+  "rival": "zazzy",
+  "line": "Slow and hot beats quick and fizzy, sparkplug."
+ },
+ "mammoth": {
+  "opening": "Mama Mammoth has pinned everyone on the tundra. She wants a belt nobody has ever worn, won from an opponent made of stone.",
+  "rival": "dozer",
+  "line": "You knock down walls, little monkey. I knock down champions.",
+  "first": true
+ },
+ "tiki": {
+  "opening": "It is lonely being the only stone head on the hill. Big Tiki has heard there is another, far across the sea.",
+  "rival": "grizzle",
+  "line": "You cut down my shade trees, bear.",
+  "first": true
+ },
+ "crabhammer": {
+  "opening": "A ship is only as fierce as its figurehead. Captain Crabhammer has picked his: forty feet tall and made of brass.",
+  "rival": "kit",
+  "line": "Planes come down, lass. Every one of 'em."
+ },
+ "grizzle": {
+  "opening": "Someone keeps waking Grizzle up. He is going to find the noisiest thing in the world and sit on it.",
+  "rival": "tiki",
+  "line": "You're sitting on my nap rock, rock."
+ },
+ "dozer": {
+  "opening": "The crew needs a road across the desert and there are ruins in the way. Dozer has been told to clear the site.",
+  "rival": "mammoth",
+  "line": "Seen bigger. Flattened bigger."
+ }
+}
