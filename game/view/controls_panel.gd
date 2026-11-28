@@ -45,7 +45,7 @@ func build() -> void:
 		var tb := Button.new()
 		tb.text = "P%d" % (i + 1)
 		tb.custom_minimum_size = Vector2(120, 46)
-		tb.add_theme_font_size_override("font_size", 24)
+		tb.add_theme_font_size_override("font_size", UiTheme.fs(24, 1))
 		var ii := i
 		tb.pressed.connect(func(): _set_seat(ii))
 		tb.focus_entered.connect(func(): if waiting.is_empty(): _set_seat(ii))
@@ -53,7 +53,7 @@ func build() -> void:
 		tabs.append(tb)
 	dev_l = Label.new()
 	dev_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	dev_l.add_theme_font_size_override("font_size", 19)
+	dev_l.add_theme_font_size_override("font_size", UiTheme.fs(19, 1))
 	add_child(dev_l)
 	# keyboard 2's layout (P2's page): the numpad one, or the laptop one (no numpad needed); other pages: a note
 	var slot := VBoxContainer.new()
@@ -67,11 +67,11 @@ func build() -> void:
 	slot.add_child(kb2_row)
 	var kl := Label.new()
 	kl.text = "Keyboard P2 layout:"
-	kl.add_theme_font_size_override("font_size", 21)
+	kl.add_theme_font_size_override("font_size", UiTheme.fs(21, 1))
 	kb2_row.add_child(kl)
 	kb2_btn = Button.new()
 	kb2_btn.custom_minimum_size = Vector2(220, 40)
-	kb2_btn.add_theme_font_size_override("font_size", 21)
+	kb2_btn.add_theme_font_size_override("font_size", UiTheme.fs(21, 1))
 	kb2_btn.pressed.connect(func(): _step_kb2(1))
 	kb2_btn.gui_input.connect(func(e: InputEvent):
 		var d := -1 if e.is_action_pressed("ui_left") else (1 if e.is_action_pressed("ui_right") else 0)
@@ -83,7 +83,7 @@ func build() -> void:
 	page_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	page_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	page_note.custom_minimum_size = Vector2(760, 0)
-	page_note.add_theme_font_size_override("font_size", 17)
+	page_note.add_theme_font_size_override("font_size", UiTheme.fs(17, 1))
 	page_note.modulate = Color(1, 1, 1, 0.65)
 	slot.add_child(page_note)
 	var g := GridContainer.new()
@@ -94,7 +94,7 @@ func build() -> void:
 	for h in 3:
 		var l := Label.new()
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.add_theme_font_size_override("font_size", 20)
+		l.add_theme_font_size_override("font_size", UiTheme.fs(20, 1))
 		l.modulate = Color(1, 1, 1, 0.65)
 		g.add_child(l)
 		if h == 1: kb_head = l
@@ -103,7 +103,7 @@ func build() -> void:
 		var name := Label.new()
 		name.text = ROW_NAMES[r]
 		name.custom_minimum_size = Vector2(250, 0)
-		name.add_theme_font_size_override("font_size", 20)
+		name.add_theme_font_size_override("font_size", UiTheme.fs(20, 1))
 		g.add_child(name)
 		for c in 2:
 			if c == 1 and r < 4:
@@ -111,13 +111,13 @@ func build() -> void:
 				fixed.text = "Stick / D-pad"
 				fixed.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				fixed.modulate = Color(1, 1, 1, 0.5)
-				fixed.add_theme_font_size_override("font_size", 18)
+				fixed.add_theme_font_size_override("font_size", UiTheme.fs(18, 1))
 				g.add_child(fixed)
 				continue
 			var b := Button.new()
 			b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED   # (key names: "Up" is the arrow key, not 上)
 			b.custom_minimum_size = Vector2(220, 36)
-			b.add_theme_font_size_override("font_size", 19)
+			b.add_theme_font_size_override("font_size", UiTheme.fs(19, 1))
 			var cc := c
 			var rr := r
 			b.pressed.connect(func(): _wait(cc, rr, b))
@@ -125,7 +125,7 @@ func build() -> void:
 			cells["%d:%d" % [c, r]] = b
 	hint = Label.new()
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_size_override("font_size", 17)
+	hint.add_theme_font_size_override("font_size", UiTheme.fs(17, 1))
 	hint.modulate = Color(1, 1, 1, 0.6)
 	add_child(hint)
 	var row := HBoxContainer.new()
@@ -134,7 +134,7 @@ func build() -> void:
 	reset_btn = Button.new()
 	reset_btn.custom_minimum_size = Vector2(0, 48)
 	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reset_btn.add_theme_font_size_override("font_size", 21)
+	reset_btn.add_theme_font_size_override("font_size", UiTheme.fs(21, 1))
 	reset_btn.pressed.connect(func():
 		LocalInput.reset_seat(seat)
 		msg = tr("P%d's controls are back to the defaults.") % (seat + 1)
@@ -144,7 +144,7 @@ func build() -> void:
 	ok.text = "Done"
 	ok.custom_minimum_size = Vector2(0, 48)
 	ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ok.add_theme_font_size_override("font_size", 21)
+	ok.add_theme_font_size_override("font_size", UiTheme.fs(21, 1))
 	ok.pressed.connect(func():
 		GameConfig.save_settings()
 		done.emit())
@@ -192,7 +192,7 @@ func _refresh() -> void:
 	elif sc == 0: page_note.text = tr("Keyboard 1 always plays P1. A pad can play P1 too.")
 	else: page_note.text = tr("P%d plays on a pad. Keyboard 2 can also join as P%d (its keys are on P2's page).") % [seat + 1, seat + 1]
 	reset_btn.text = tr("Reset P%d to defaults") % (seat + 1)
-	hint.text = msg if msg != "" else tr("Click a binding, then press the new key (pads: the new button).  Esc cancels.")
+	hint.text = msg if msg != "" else tr("Pick a binding, then press the new key (pads: the new button).  Esc, or Start on a pad, cancels.")
 
 func _wait(c: int, r: int, b: Button) -> void:
 	if c == 0 and LocalInput.page_kb(seat) < 0: return
@@ -215,6 +215,11 @@ func _input(e: InputEvent) -> void:
 		var who := LocalInput.key_owner(k)
 		if not LocalInput.bind_key(sc, r, k) and who >= 0 and who != sc:
 			msg = tr("%s is already Keyboard %d's key: pick another.") % [LocalInput.key_name(k), who + 1]
+		_finish()
+	elif e is InputEventJoypadButton and e.pressed and c == 0:
+		# a pad can't press a keyboard key: its next button ends the wait (a pad-only player who pressed A on a
+		# keyboard cell was left looking at "press a key..." with B doing nothing)
+		get_viewport().set_input_as_handled()
 		_finish()
 	elif e is InputEventJoypadButton and e.pressed and c == 1:
 		get_viewport().set_input_as_handled()

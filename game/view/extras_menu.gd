@@ -29,6 +29,7 @@ var wardrobe_note: Label = null
 var wardrobe_portrait: Control = null
 var wardrobe_name: Label = null
 var wardrobe_btns: Array = []
+var wardrobe_tiles: Array = []
 var now_playing: Label = null
 var music_changed := false
 var _toast: Control = null
@@ -168,13 +169,13 @@ func _card(size: Vector2, bg: Color) -> Array:
 	return [b, v]
 
 func _ink(text: String, size := 20, col := UiTheme.INK) -> Label:
-	var l := UiTheme.body(text, size, true)
+	var l := UiTheme.body(text, size, true, 2)   # (grids of cards: TEXT SIZE LARGE adds 2 px here, not more)
 	l.add_theme_color_override("font_color", col)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
 func _shout(text: String, size := 26, col := UiTheme.INK) -> Label:
-	var l := UiTheme.title(text, size, col)
+	var l := UiTheme.title(text, size, col, 1)
 	if col == UiTheme.INK: l.add_theme_constant_override("outline_size", 0)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
@@ -231,13 +232,13 @@ static func toast_panel(d: Dictionary) -> Control:
 	v.add_theme_constant_override("separation", 0)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(v)
-	var t := UiTheme.title(str(d.get("title", "")), 18, UiTheme.CREAM)
+	var t := UiTheme.title(str(d.get("title", "")), 18, UiTheme.CREAM, 1)
 	v.add_child(t)
 	var n := UiTheme.title(str(d.get("text", "")), 30, UiTheme.INK)
 	n.add_theme_constant_override("outline_size", 0)
 	v.add_child(n)
 	if str(d.get("reward", "")) != "":
-		var r := UiTheme.body(str(d["reward"]), 18, true)
+		var r := UiTheme.body(str(d["reward"]), 18, true, 1)
 		v.add_child(r)
 	p.custom_minimum_size = Vector2(360, 0)
 	return p
@@ -544,8 +545,12 @@ func _show_wardrobe() -> void:
 		var k := i
 		b.focus_entered.connect(func(): _wardrobe_show(ids, k))
 		b.mouse_entered.connect(func(): b.grab_focus())
+		# choosing a fighter (A / Enter / a click) goes to its colour buttons: with a pad they could only be reached
+		# by pressing Right from the last column, so only three of the twelve fighters could be changed
+		b.pressed.connect(_wardrobe_to_buttons)
 		g.add_child(b)
 		tiles.append(b)
+	wardrobe_tiles = tiles
 	# preview and the costume buttons
 	var right := VBoxContainer.new()
 	right.position = Vector2(1000, 180)
@@ -567,7 +572,7 @@ func _show_wardrobe() -> void:
 	for c2 in Progress.COSTUMES:
 		var cb := Button.new()
 		cb.custom_minimum_size = Vector2(250, 70)
-		cb.add_theme_font_size_override("font_size", 24)
+		cb.add_theme_font_size_override("font_size", UiTheme.fs(24))
 		var cc := c2
 		cb.pressed.connect(func(): _wardrobe_set(ids, cc))
 		row.add_child(cb)
@@ -601,6 +606,21 @@ func _wardrobe_show(ids: Array, i: int) -> void:
 			var key := "costume_%s_%d" % [fid, c]
 			hints.append(tr("%s: %s c in the shop %s") % [tr(names[c].capitalize()), _commas(Progress.PRICE_ALT if c == 1 else Progress.PRICE_ALT2), Progress.unlock_hint(key)])
 	wardrobe_note.text = "\n".join(hints) if not hints.is_empty() else "Every colour set unlocked."
+	# from the colour buttons, up / down (and left from the first) go back to this fighter's tile
+	if i < wardrobe_tiles.size() and is_instance_valid(wardrobe_tiles[i]):
+		var tile: Button = wardrobe_tiles[i]
+		for c in wardrobe_btns.size():
+			var cb: Button = wardrobe_btns[c]
+			cb.focus_neighbor_top = cb.get_path_to(tile)
+			cb.focus_neighbor_bottom = cb.get_path_to(tile)
+			if c == 0: cb.focus_neighbor_left = cb.get_path_to(tile)
+
+func _wardrobe_to_buttons() -> void:
+	if wardrobe_btns.is_empty() or wardrobe_pick >= wardrobe_tiles.size(): return
+	var fid_cur := -1
+	for c in wardrobe_btns.size():
+		if String((wardrobe_btns[c] as Button).text).begins_with(">"): fid_cur = c   # (the set being worn)
+	(wardrobe_btns[maxi(fid_cur, 0)] as Button).grab_focus()
 
 func _wardrobe_set(ids: Array, c: int) -> void:
 	var fid: String = ids[wardrobe_pick]
@@ -679,7 +699,7 @@ func _daily_share(v: VBoxContainer, date: String) -> void:
 		var cb := Button.new()
 		cb.text = "COPY"
 		cb.custom_minimum_size = Vector2(150, 56)
-		cb.add_theme_font_size_override("font_size", 24)
+		cb.add_theme_font_size_override("font_size", UiTheme.fs(24))
 		var share := DailyCode.share_text(GameConfig.player_name, date, Progress.daily_best(date), code)
 		cb.pressed.connect(func():
 			DisplayServer.clipboard_set(share)
@@ -700,7 +720,7 @@ func _daily_share(v: VBoxContainer, date: String) -> void:
 	var ab := Button.new()
 	ab.text = "ADD"
 	ab.custom_minimum_size = Vector2(150, 56)
-	ab.add_theme_font_size_override("font_size", 24)
+	ab.add_theme_font_size_override("font_size", UiTheme.fs(24))
 	ab.pressed.connect(func(): _add_friend(date))
 	fr.add_child(ab)
 	_friend_note = UiTheme.body(_board_text(date), 22)

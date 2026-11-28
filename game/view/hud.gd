@@ -165,13 +165,13 @@ func setup(s: SimState, slots: Array) -> void:
 		var top := HBoxContainer.new()
 		v.add_child(top)
 		var tag_text: String = seat_name(slots, p, s, false)   # P1 / CPU 3 / DUMMY (the seat, not the player's name: the card is small)
-		var tag := UiTheme.badge(tag_text, pc, 15)
+		var tag := UiTheme.badge(tag_text, pc, 15, 0)   # (the same size in LARGE text: the name beside it needs the room)
 		tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		top.add_child(tag)
 		var fnt: Font = UiTheme.font()
 		var team_w := 0.0
 		if on_team:   # the team's letter on its own badge, in the team colour, right after the seat
-			var tb := UiTheme.badge(team_letter(f[D.F_TEAM]), team_col.darkened(0.15), 15)
+			var tb := UiTheme.badge(team_letter(f[D.F_TEAM]), team_col.darkened(0.15), 15, 0)
 			tb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			top.add_child(tb)
 			team_w = fnt.get_string_size("A", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 30.0
@@ -179,9 +179,12 @@ func setup(s: SimState, slots: Array) -> void:
 		# 20 px, shrunk to fit what's left of the card's 250 px text column after the badges and the win sockets
 		# (CAPTAIN CRABHAMMER); clipped with an ellipsis if even the smallest size won't fit
 		var room: float = 250.0 - (fnt.get_string_size(tag_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 30.0) - team_w - 8.0 - float(win_target * 20)
-		var name_px := 20
-		while name_px > 14 and fnt.get_string_size(name_text, HORIZONTAL_ALIGNMENT_LEFT, -1, name_px).x > room: name_px -= 1
-		var name := UiTheme.title(name_text, name_px, Color.WHITE)
+		# (TEXT SIZE: LARGE starts two sizes up, with the same floor; the size found is used as it is, bump 0: a name
+		# made bigger after it was fitted is a name cut short)
+		var big := GameConfig.text_big()
+		var name_px := 22 if big else 20
+		while name_px > 13 and fnt.get_string_size(name_text, HORIZONTAL_ALIGNMENT_LEFT, -1, name_px).x > room: name_px -= 1
+		var name := UiTheme.title(name_text, name_px, Color.WHITE, 0)
 		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		name.clip_text = true
@@ -278,11 +281,12 @@ func setup(s: SimState, slots: Array) -> void:
 		bottom.add_child(pow)
 		# item gauge: what you hold and how much is left in it
 		var item := Label.new()
-		item.add_theme_font_size_override("font_size", 14)   # (>= 9 px on a Steam Deck)
+		item.add_theme_font_size_override("font_size", UiTheme.fs(14, 2))   # (>= 9 px on a Steam Deck; LARGE: 16, and clipped: a wider line here pushed the card over its neighbour)
+		item.clip_text = true
 		item.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
 		item.add_theme_color_override("font_outline_color", UiTheme.INK)
 		item.add_theme_constant_override("outline_size", 5)
-		item.custom_minimum_size = Vector2(0, 15)
+		item.custom_minimum_size = Vector2(0, UiTheme.fs(14, 2) + 1)
 		v.add_child(item)
 		slot.visible = f[D.F_ACTIVE] == 1
 		# the stone-socket hint: a little tag over the card the first time this person picks up a stone (see refresh)
@@ -375,13 +379,13 @@ func setup(s: SimState, slots: Array) -> void:
 	results.add_child(rv)
 	results_quote = Label.new()
 	results_quote.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	results_quote.add_theme_font_size_override("font_size", 24)
+	results_quote.add_theme_font_size_override("font_size", UiTheme.fs(24))
 	results_quote.add_theme_color_override("font_color", Color(0.95, 0.92, 0.85))
 	rv.add_child(results_quote)
 	rv.add_child(results_grid)
 	results_hint = Label.new()
 	results_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	results_hint.add_theme_font_size_override("font_size", 18)
+	results_hint.add_theme_font_size_override("font_size", UiTheme.fs(18))
 	results_hint.modulate = Color(1, 1, 1, 0.7)
 	rv.add_child(results_hint)
 	# after a decided match: REMATCH / CHANGE FIGHTERS / ... (filled by show_match_menu)
@@ -496,7 +500,7 @@ func setup(s: SimState, slots: Array) -> void:
 	add_child(clock)
 	help = Label.new()   # a small chip in the corner: how to pause (the controls are in the pause menu)
 	help.position = Vector2(20, 16)
-	help.add_theme_font_size_override("font_size", 15)
+	help.add_theme_font_size_override("font_size", UiTheme.fs(15))
 	var hs := UiTheme.box(Color(UiTheme.INK, 0.7), Color(UiTheme.INK, 0.0), 0, 10, 0)
 	hs.content_margin_left = 10; hs.content_margin_right = 10; hs.content_margin_top = 5; hs.content_margin_bottom = 5
 	help.add_theme_stylebox_override("normal", hs)
@@ -1315,7 +1319,7 @@ func show_match_menu(heading: String, labels: Array, lines: Array = []) -> Array
 		var b := Button.new()
 		b.text = str(l)
 		b.custom_minimum_size = Vector2(0, 58)
-		b.add_theme_font_size_override("font_size", 22)
+		b.add_theme_font_size_override("font_size", UiTheme.fs(22))
 		row.add_child(b)
 		out.append(b)
 	for i in out.size():

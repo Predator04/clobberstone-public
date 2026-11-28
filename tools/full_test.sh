@@ -27,9 +27,10 @@ run() {  # name, then the command
 "$G" --headless --path . --import >> "$LOG" 2>&1
 run model_textures python "$ROOT/tools/compress_prop_textures.py" --check   # (a new Tripo model's textures import uncompressed: 22 MB of video memory each)
 run import_files python "$ROOT/tools/check_import_tracked.py"   # (import settings missing from the repo = GitHub builds with defaults)
-for t in parse_check sim_test sim_golden_test fairness_test roster_test items_test progress_test drive_test model_check replay_test perf_guard_test captions_test hold_assist_test input_seats_test intro_cards_test join_pad_test save_robust_test training_test; do
+for t in parse_check sim_test sim_golden_test fairness_test roster_test items_test progress_test drive_test model_check replay_test perf_guard_test handheld_test captions_test hold_assist_test input_seats_test intro_cards_test join_pad_test save_robust_test training_test pad_menu_test; do
   run $t "$G" --headless --path . --script res://tests/$t.gd
 done
+run bench_test "$G" --path . --resolution 1280x720 --script res://tests/bench_test.gd   # (in a window: the benchmark from the menu and back, about 40 s)
 run modes_arcade "$G" --headless --path . --fixed-fps 60 --script res://tests/modes_probe.gd -- --arcade --remix --coop --p2=3
 run modes_versus "$G" --headless --path . --fixed-fps 60 --script res://tests/modes_probe.gd -- --solo --respawn=1 --time=90
 run tutorial_probe "$G" --headless --path . --fixed-fps 60 --script res://tests/tutorial_probe.gd

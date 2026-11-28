@@ -28,7 +28,8 @@ func _run() -> void:
 		var low := root.scaling_3d_scale
 		var g1 := await _gpu(vp_rid)
 		print("after three slow seconds: 3D at %d%%, upscaler %d (1 = FSR); graphics card %.2f ms -> %.2f ms a frame" % [roundi(low * 100.0), root.scaling_3d_mode, g0, g1])
-		ok = ok and low < 0.8 and low >= 0.5 and root.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR and g1 < g0
+		# (the upscaler is the one the game started with: switching it on a live viewport brings on a slow spell, Gfx.upscaler_boot)
+		ok = ok and low < 0.8 and low >= 0.5 and root.scaling_3d_mode == Gfx.upscaler_boot and g1 < g0
 		for i in 40: guard.step(60.0, 2.0)
 		await process_frame
 		print("after room again: 3D at %d%%, upscaler %d" % [roundi(root.scaling_3d_scale * 100.0), root.scaling_3d_mode])

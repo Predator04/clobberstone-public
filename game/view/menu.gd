@@ -189,6 +189,9 @@ func _ready() -> void:
 			_show_main()
 			_pick_mode(mode)
 			return
+		if where == "graphics":   # back from the benchmark
+			_show_gfx()
+			return
 		mode = "versus"
 		var nf := FighterDB.defs.size()
 		for p in mini(4, GameConfig.menu_picks.size()): pick[p] = clampi(int(GameConfig.menu_picks[p]), 0, nf - 1)
@@ -668,7 +671,7 @@ func _tile(i: int) -> Control:
 		face.texture = UiTheme.fighter_art(def["id"], "face")
 		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		v.add_child(face)
-	var name := UiTheme.title("RANDOM" if rnd else String(def["name"]).to_upper(), 16, Color.WHITE)
+	var name := UiTheme.title("RANDOM" if rnd else String(def["name"]).to_upper(), 16, Color.WHITE, 2)
 	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name.custom_minimum_size = Vector2(TILE_W - 12, 44)
@@ -678,7 +681,7 @@ func _tile(i: int) -> Control:
 		var st: Dictionary = Progress.fighter_stamp(String(def["id"]))
 		if bool(st.get("cleared", false)):
 			var rk := String(st.get("rank", ""))
-			var cs := UiTheme.badge("★ " + (rk if rk != "" else "CLEAR"), UiTheme.ORANGE, 15)
+			var cs := UiTheme.badge("★ " + (rk if rk != "" else "CLEAR"), UiTheme.ORANGE, 15, 2)   # (placed by a fixed offset: it mustn't grow much)
 			outer.add_child(cs)
 			cs.position = Vector2(TILE_W / 2.0 - 26, -12)
 		_mastery_frame(outer, String(def["id"]))
@@ -714,7 +717,7 @@ func _mastery_frame(outer: Control, fid: String) -> void:
 			pnl.size = Vector2(TILE_W - inset * 2.0, TILE_H - 56 - inset)
 			pnl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			outer.add_child(pnl)
-	var pip := UiTheme.badge("Lv%d" % lv, FRAME_COLORS[maxi(fr, 1)].darkened(0.35) if fr > 0 else UiTheme.INK.lightened(0.25), 13)
+	var pip := UiTheme.badge("Lv%d" % lv, FRAME_COLORS[maxi(fr, 1)].darkened(0.35) if fr > 0 else UiTheme.INK.lightened(0.25), 13, 1)   # (LARGE: 14 px; at 22 it sat on the fighter's name)
 	outer.add_child(pip)
 	pip.position = Vector2(TILE_W - 50, TILE_H - 78)
 	var medal := Progress.frame_medal(fr)
@@ -1224,7 +1227,7 @@ func _dark_strip() -> PanelContainer:
 func _small_button() -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(0, 62)
-	b.add_theme_font_size_override("font_size", 22)
+	b.add_theme_font_size_override("font_size", UiTheme.fs(22, 0))   # (a row that only just fits: not enlarged)
 	return b
 
 func _focus_stage(idx: int) -> void:
@@ -1348,7 +1351,7 @@ func _show_online() -> void:
 			rb.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 			rb.tooltip_text = tr("Join %s again") % rb.text
 			rb.custom_minimum_size = Vector2(0, 52)
-			rb.add_theme_font_size_override("font_size", 20)
+			rb.add_theme_font_size_override("font_size", UiTheme.fs(20))
 			rb.clip_text = true
 			rb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			rb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1383,7 +1386,7 @@ func _show_online() -> void:
 	var adv_btn := Button.new()
 	adv_btn.text = "ADVANCED  +"
 	adv_btn.custom_minimum_size = Vector2(260, 52)
-	adv_btn.add_theme_font_size_override("font_size", 22)
+	adv_btn.add_theme_font_size_override("font_size", UiTheme.fs(22))
 	adv_btn.pressed.connect(func():
 		adv.visible = not adv.visible
 		adv_btn.text = "ADVANCED  -" if adv.visible else "ADVANCED  +")
@@ -1455,7 +1458,8 @@ func _opt_label(k: int) -> String:
 		18: return "ANTI-ALIASING: " + String(Gfx.AA_NAMES[Gfx.aa()]) + (" *" if Gfx.aa_pending() else "")
 		19: return "GLOW: " + ("ON" if Gfx.glow() else "OFF")
 		20: return "EFFECTS DETAIL: " + String(Gfx.FX_NAMES[Gfx.fx()])
-		21: return "RENDER SCALE: " + String(Gfx.SCALE_NAMES[Gfx.scale_i()])
+		21: return "RENDER SCALE: " + String(Gfx.SCALE_NAMES[Gfx.scale_i()]) + (" *" if Gfx.upscaler_pending() else "")
+		24: return "RENDERER: " + String(GameConfig.RENDERER_NAMES[clampi(GameConfig.renderer, 0, GameConfig.renderer_count() - 1)]) + (" *" if Gfx.renderer_pending() else "")
 		1: return "FULLSCREEN: " + ("ON" if GameConfig.fullscreen else "OFF")
 		2: return "SCREEN SHAKE: " + String(GameConfig.SHAKE_NAMES[clampi(GameConfig.shake_amt, 0, 4)])
 		3: return "MUSIC VOLUME: %d" % GameConfig.vol_music
@@ -1470,6 +1474,7 @@ func _opt_label(k: int) -> String:
 		13: return "COLOUR ASSIST: " + ("ON" if GameConfig.colour_assist else "OFF")
 		14: return "HUD SIZE: " + String(GameConfig.HUD_SIZE_NAMES[clampi(GameConfig.hud_size, 0, GameConfig.HUD_SIZES.size() - 1)])
 		15: return "HOLD TO GET UP: " + ("ON" if GameConfig.hold_getup else "OFF")
+		23: return "TEXT SIZE: " + ("LARGE" if GameConfig.text_large else "NORMAL")
 		22: return "CAPTIONS: " + String(GameConfig.CAPTION_NAMES[clampi(GameConfig.captions, 0, GameConfig.CAPTION_NAMES.size() - 1)])
 		_: return "RUMBLE: " + ("ON" if GameConfig.rumble_on else "OFF")
 
@@ -1509,6 +1514,10 @@ func _opt_act(k: int, dir := 1) -> void:
 			var nh: int = GameConfig.HUD_SIZES.size()
 			GameConfig.hud_size = (clampi(GameConfig.hud_size, 0, nh - 1) + dir + nh) % nh
 		15: GameConfig.hold_getup = not GameConfig.hold_getup
+		23:
+			GameConfig.text_large = not GameConfig.text_large
+			GameConfig.save_settings()
+			call_deferred("_show_access")   # (the page again, in the new size)
 		22:
 			var nc: int = GameConfig.CAPTION_NAMES.size()
 			GameConfig.captions = (clampi(GameConfig.captions, 0, nc - 1) + dir + nc) % nc   # off / the announcer / everyone
@@ -1519,6 +1528,9 @@ func _opt_act(k: int, dir := 1) -> void:
 			GameConfig.apply_language()
 			GameConfig.save_settings()
 			call_deferred("_show_options")   # (every label on the screen in the new language)
+		24:
+			var nr := GameConfig.renderer_count()
+			GameConfig.renderer = (clampi(GameConfig.renderer, 0, nr - 1) + dir + nr) % nr   # (boot.gd starts on it next time)
 		11:
 			GameConfig.auto_res = not GameConfig.auto_res
 			Gfx.apply_viewport(get_viewport())
@@ -1549,9 +1561,9 @@ func _opt_extra(what: String, b: Button) -> void:
 ## right from a panel button crosses to the setting beside it.
 const OPT_VIDEO := [0, 1, 6, 8, 9, 10]   # _opt_label / _opt_act keys, in screen order (9: INSTANT REPLAY, 10: LANGUAGE)
 ## A settings button: press / left / right change it (k: _opt_label / _opt_act key).
-func _opt_button(k: int, w: float) -> Button:
+func _opt_button(k: int, w: float, h := 60.0) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(w, 60)
+	b.custom_minimum_size = Vector2(w, h)
 	b.text = _opt_text(k)
 	b.pressed.connect(func():
 		_opt_act(k)
@@ -1681,14 +1693,15 @@ func _show_options(from_access := false, from_gfx := false) -> void:
 
 ## Options > GRAPHICS SETTINGS: the preset and each thing it sets (changing one makes it CUSTOM), a line under them
 ## saying what the one in focus does, the graphics adapter and renderer, and BACK (to OPTIONS). See Gfx.
-const OPT_GFX := [0, 21, 11, 17, 18, 19, 20]
+const OPT_GFX := [0, 21, 11, 17, 18, 19, 20, 24]
 const GFX_TIPS := {
 	0: "LOW for laptops and built-in graphics (Intel UHD / Iris, AMD Radeon Graphics), MEDIUM for most PCs, HIGH for gaming graphics cards. ULTRA adds real-time lighting and reflections (needs a strong graphics card).",
-	21: "Draws the 3D world at a lower resolution and sharpens it back up (FSR 1). Menus and the HUD stay sharp. The biggest speed-up on weak graphics.",
+	21: "Draws the 3D world at a lower resolution and sharpens it back up (FSR 1). Menus and the HUD stay sharp. The biggest speed-up on weak graphics. A * means the sharpening starts (or stops) the next time the game is opened.",
 	11: "Lowers the render scale by itself while a fight can't hold 60 frames a second, and brings it back when there is room.",
 	17: "Shadows from the sun. OFF saves the most on built-in graphics; HIGH stays sharp further away.",
 	18: "Smooths jagged edges. FXAA costs almost nothing; MSAA is sharper but costs more on weak graphics. A * means MSAA starts (or stops) the next time the game is opened; FXAA fills in until then.",
 	19: "The soft bloom round bright lights, fire and Clobber Mode.",
+	24: "LIGHT is a simpler renderer for handhelds and built-in graphics: about a quarter less work for the graphics card, for a slightly plainer picture. DX12 draws with DirectX 12 instead of Vulkan, for a machine where Vulkan draws wrongly; it can be faster or much slower. A * means it starts the next time the game is opened.",
 	20: "Sparks, dust, rain, snow and Clobber Mode auras. LOW also drops the fighters' ink outlines and the live HUD portraits.",
 }
 var gfx_buttons := {}   # GRAPHICS SETTINGS: _opt_label key -> its button (all relabelled when one changes)
@@ -1713,15 +1726,15 @@ func _show_gfx() -> void:
 	layer.add_child(title)
 	const W := 900.0
 	var col := VBoxContainer.new()
-	col.position = Vector2((1920.0 - W) / 2.0, 170)
+	col.position = Vector2((1920.0 - W) / 2.0, 150)   # (eight rows: they end at about 690)
 	col.size = Vector2(W, 500)
 	col.add_theme_constant_override("separation", 6)   # (seven rows end above the tip line)
 	layer.add_child(col)
 	var tip := UiTheme.body("", 24)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tip.position = Vector2(310, 648)
-	tip.size = Vector2(1300, 100)
+	tip.position = Vector2(210, 698)
+	tip.size = Vector2(1500, 120)   # (three lines of LARGE text; the lines below start at 824)
 	var chain: Array[Control] = []
 	gfx_buttons.clear()
 	for k in OPT_GFX:
@@ -1733,16 +1746,28 @@ func _show_gfx() -> void:
 		gfx_buttons[k] = b
 	layer.add_child(tip)
 	var gpu := UiTheme.body(tr("GRAPHICS CARD: %s") % (RenderingServer.get_video_adapter_name() if RenderingServer.get_video_adapter_name() != "" else "?")
-		+ "   " + tr("RENDERER: %s") % (tr("COMPATIBILITY") if Gfx.compat() else "FORWARD+"), 20)
+		+ "   " + tr("RENDERER: %s") % (tr("COMPATIBILITY") if Gfx.compat() else (("MOBILE" if RenderingServer.get_current_rendering_method() == "mobile" else "FORWARD+") + (" DX12" if RenderingServer.get_current_rendering_driver_name() == "d3d12" else "")))
+		+ "   " + tr("HANDHELD: %s") % (tr("YES") + " (" + Handheld.why + ")" if Handheld.is_handheld() else tr("NO")), 20)
 	gpu.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	gpu.position = Vector2(260, 740)
+	gpu.position = Vector2(260, 824)
 	gpu.size = Vector2(1400, 40)
 	gpu.modulate.a = 0.75
 	layer.add_child(gpu)
+	# BENCHMARK: a short four-CPU fight with the frame rate uncapped, then what this machine made of it (view/bench.gd)
+	var bench := Button.new()
+	bench.text = "BENCHMARK"
+	bench.custom_minimum_size = Vector2(460, 64)
+	bench.position = Vector2(490, 862)
+	bench.size = Vector2(460, 64)
+	bench.pressed.connect(_go_bench)
+	bench.mouse_entered.connect(func(): bench.grab_focus())
+	bench.focus_entered.connect(func(): tip.text = tr("Plays half a minute of a four-fighter match with the frame rate uncapped, then shows what this machine makes of the settings above: frames a second, and whether there is room to spare."))
+	layer.add_child(bench)
+	chain.append(bench)
 	var back := Button.new()
 	back.text = "BACK"
 	back.custom_minimum_size = Vector2(460, 64)
-	back.position = Vector2(730, 800)
+	back.position = Vector2(970, 862)
 	back.size = Vector2(460, 64)
 	back.pressed.connect(func(): _show_options(false, true))
 	back.mouse_entered.connect(func(): back.grab_focus())
@@ -1753,23 +1778,35 @@ func _show_gfx() -> void:
 		var c: Control = chain[i]
 		c.focus_neighbor_bottom = c.get_path_to(chain[(i + 1) % chain.size()])
 		c.focus_neighbor_top = c.get_path_to(chain[(i - 1 + chain.size()) % chain.size()])
+	# the two buttons sit side by side: left / right steps between them, up from either goes to the last setting,
+	# down from either back to the first
+	bench.focus_neighbor_right = bench.get_path_to(back)
+	back.focus_neighbor_left = back.get_path_to(bench)
+	bench.focus_neighbor_left = bench.get_path_to(back)
+	back.focus_neighbor_right = back.get_path_to(bench)
+	back.focus_neighbor_top = back.get_path_to(chain[chain.size() - 3])
+	bench.focus_neighbor_bottom = bench.get_path_to(chain[0])
+	(chain[chain.size() - 3] as Control).focus_neighbor_bottom = (chain[chain.size() - 3] as Control).get_path_to(back)
+	(chain[0] as Control).focus_neighbor_top = (chain[0] as Control).get_path_to(back)
 	var note := UiTheme.body("Left / right changes a setting. Saved for next time. Changing one setting makes the preset CUSTOM.", 20)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	note.position = Vector2(360, 900)
+	note.position = Vector2(360, 938)
 	note.size = Vector2(1200, 60)
 	note.modulate.a = 0.75
 	layer.add_child(note)
-	(chain[0] as Button).grab_focus.call_deferred()
+	var first := clampi(int(OS.get_environment("MENU_FOCUS")), 0, chain.size() - 1)   # (MENU_FOCUS=n: pictures of the n-th row's tip)
+	(chain[first] as Button).grab_focus.call_deferred()
 
 ## Options > ACCESSIBILITY: one column of settings (left / right changes them), a line under them saying what the one
 ## in focus does, and BACK (to OPTIONS).
-const OPT_ACCESS := [2, 12, 7, 13, 14, 15, 22]
+const OPT_ACCESS := [2, 12, 7, 13, 14, 23, 15, 22]
 const ACCESS_TIPS := {
 	2: "How hard the camera shakes on big hits, explosions and stage events. OFF keeps it perfectly still.",
 	12: "Softer, slower flashes: hit flashes, Clobber Mode bursts, explosions, lightning and blinking text.",
 	7: "Player colours that stay apart for red-green and blue-yellow colour blindness.",
 	13: "Shapes as well as colours: each Clobberstone has its own symbol (in the arena, on your card and on the off-screen arrows) and each player a shape (P1 circle, P2 square, P3 triangle, P4 diamond). The stones also take colours that every kind of colour blindness can tell apart.",
 	14: "Bigger player cards and fight text, for playing on a TV from the sofa.",
+	23: "Small print drawn bigger in the menus and the fight, for a handheld's screen or a TV across the room. On by default on a handheld.",
 	15: "Knocked down? Hold any button instead of mashing to get up sooner (as fast as steady mashing, never faster).",
 	22: "Subtitles for the voices, above the player cards: the announcer's calls (ANNOUNCER), or the fighters' lines too (ALL).",
 }
@@ -1784,9 +1821,9 @@ func _show_access() -> void:
 	layer.add_child(title)
 	const W := 900.0
 	var col := VBoxContainer.new()
-	col.position = Vector2((1920.0 - W) / 2.0, 190)
+	col.position = Vector2((1920.0 - W) / 2.0, 176)
 	col.size = Vector2(W, 500)
-	col.add_theme_constant_override("separation", 10)
+	col.add_theme_constant_override("separation", 6)   # (eight rows end above the tip line)
 	layer.add_child(col)
 	var tip := UiTheme.body("", 24)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1996,6 +2033,18 @@ const LOAD_TIPS := [
 
 ## The card over the menu while the fight loads (the game freezes on its last picture for that second or two):
 ## the stage's painting with its name and what to watch out for there, or the key art and a tip.
+## GRAPHICS SETTINGS > BENCHMARK: the settings as they stand are saved, then the benchmark's fight (view/bench.gd).
+func _go_bench() -> void:
+	if _leaving: return
+	_leaving = true
+	GameConfig.save_settings()
+	var a := Bench.args()
+	GameConfig.args = a
+	_loading_card(Array(a))
+	var t: float = menu_sfx.fade_out_music() if menu_sfx != null else 0.0
+	await get_tree().create_timer(maxf(t, 0.3)).timeout
+	get_tree().change_scene_to_file("res://view/main.tscn")
+
 func _loading_card(a: Array) -> void:
 	var st := -1
 	for x in a:
@@ -2391,7 +2440,10 @@ func _close_attract() -> void:
 
 # ------------------------------------------------------------------ overlays
 
+var _overlay_from: Control = null   # what had the focus when the overlay opened (it goes back there on Esc / B)
+
 func _overlay() -> VBoxContainer:
+	_overlay_from = get_viewport().gui_get_focus_owner()
 	controls_layer = CanvasLayer.new()
 	controls_layer.layer = 5
 	add_child(controls_layer)
@@ -2417,9 +2469,12 @@ func _overlay() -> VBoxContainer:
 func _close_overlay(back_to: Control) -> void:
 	if controls_layer != null: controls_layer.queue_free()
 	controls_layer = null
-	if back_to != null and is_instance_valid(back_to): back_to.grab_focus.call_deferred()
+	if back_to == null: back_to = _overlay_from   # (closed with Esc / B: without this nothing had the focus, and a pad could do nothing more)
+	_overlay_from = null
+	if back_to != null and is_instance_valid(back_to) and back_to.is_inside_tree(): back_to.grab_focus.call_deferred()
 
 func _open_controls(back_to: Control) -> void:
+	_overlay_from = back_to if back_to != null else get_viewport().gui_get_focus_owner()
 	controls_layer = CanvasLayer.new()
 	controls_layer.layer = 5
 	add_child(controls_layer)
@@ -2447,7 +2502,7 @@ func _open_item_switch(back_to: Control, on_done := Callable()) -> void:
 		var cb := CheckBox.new()
 		cb.text = tr("%s  (%s)") % [tr(Sim.ITEM_GROUPS[g][0]), tr(WHAT[g])]
 		cb.add_theme_font_override("font", ThemeDB.fallback_font)
-		cb.add_theme_font_size_override("font_size", 22)
+		cb.add_theme_font_size_override("font_size", UiTheme.fs(22))
 		cb.add_theme_color_override("font_color", UiTheme.INK)
 		cb.add_theme_color_override("font_hover_color", UiTheme.ORANGE)
 		cb.add_theme_color_override("font_focus_color", UiTheme.ORANGE)
@@ -2512,6 +2567,7 @@ func _open_records(back_to: Control) -> void:
 	ok.grab_focus.call_deferred()
 
 func _unhandled_input(e: InputEvent) -> void:
-	if controls_layer != null and e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE:
+	# Esc, or B on a pad (ui_cancel), closes the overlay that is open (CONTROLS, ITEM SWITCH, RECORDS, MUTATORS)
+	if controls_layer != null and ((e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE) or e.is_action_pressed("ui_cancel")):
 		_close_overlay(null)
 		get_viewport().set_input_as_handled()

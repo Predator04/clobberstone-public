@@ -28,7 +28,7 @@ static func _box(text: String, on: bool) -> CheckBox:
 	var cb := CheckBox.new()
 	cb.text = text
 	cb.add_theme_font_override("font", ThemeDB.fallback_font)
-	cb.add_theme_font_size_override("font_size", 22)
+	cb.add_theme_font_size_override("font_size", UiTheme.fs(22))
 	cb.add_theme_color_override("font_color", UiTheme.INK)
 	cb.add_theme_color_override("font_hover_color", UiTheme.ORANGE)
 	cb.add_theme_color_override("font_focus_color", UiTheme.ORANGE)

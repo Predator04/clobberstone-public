@@ -110,8 +110,21 @@ static var ko_replay := 1        # INSTANT REPLAY after a round (view/replay_dir
 const KO_REPLAY_NAMES := ["OFF", "DECIDING KO", "EVERY ROUND"]
 static var auto_res := true      # AUTO RESOLUTION: a fight that can't hold 60 draws the 3D world a little smaller (view/perf_guard.gd)
 static var frame_rate := 0       # FRAME RATE: index into FRAME_RATES (0 = vsync)
-const FRAME_RATES := [0, 60, 120, 144, -1]   # 0 vsync, N = capped at N fps (vsync off), -1 unlimited
-const FRAME_RATE_NAMES := ["VSYNC", "60", "120", "144", "UNLIMITED"]
+const FRAME_RATES := [0, 30, 40, 45, 60, 90, 120, 144, -1]   # 0 vsync, N = capped at N fps, -1 unlimited (30 / 40 / 45: battery; see apply_frame_rate)
+const FRAME_RATE_NAMES := ["VSYNC", "30", "40", "45", "60", "90", "120", "144", "UNLIMITED"]
+const OLD_FRAME_RATES := [0, 60, 120, 144, -1]   # (settings written before 0.14.0 hold an index into this list)
+static var renderer := 0         # RENDERER: 0 STANDARD (Godot's Forward+), 1 LIGHT (its Mobile renderer: less work for built-in graphics), 2 / 3 the same two drawn with DirectX 12 instead of Vulkan (Windows). Chosen at start-up: view/boot.gd
+const RENDERER_NAMES := ["STANDARD", "LIGHT", "STANDARD DX12", "LIGHT DX12"]
+const RENDERER_METHODS := ["forward_plus", "mobile", "forward_plus", "mobile"]
+const RENDERER_DRIVERS := ["vulkan", "vulkan", "d3d12", "d3d12"]
+static var renderer_forced := false   # this run was started with a renderer on its command line (boot.gd's restart, or a player's shortcut)
+static var show_perf := false    # the frame-rate readout in a fight (pause menu > Frame rate display; main.gd _perf_readout)
+static var text_large := false   # TEXT SIZE: LARGE (small print drawn bigger: UiTheme.fs; on by default on a handheld)
+static var first_run := false    # nothing was saved yet when this run started (first_run_defaults ran)
+static var bench_free := false   # the benchmark is measuring: vsync and every frame cap are off (view/bench.gd)
+static var _idle_cap := 0       # a frame cap on top of FRAME RATE while the window is minimised (view/boot.gd)
+static var _pause_cap := 0       # ... and while a handheld's fight is paused (main.gd)
+const PAUSED_FPS := 30           # a paused fight on a handheld is drawn this often (the picture is still; the menu over it stays usable)
 static var _cb_arg := "--cb-colours" in OS.get_cmdline_user_args()   # (debug: colour-blind set for this run, not saved)
 
 ## Screen shake multiplier (0 = none).
@@ -128,6 +141,16 @@ static func hud_k() -> float:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--hud-size="): i = int(a.substr(11))
 	return float(HUD_SIZES[clampi(i, 0, HUD_SIZES.size() - 1)])
+
+## The frame-rate readout is on (the option, or --show-fps for one run: screenshots).
+static var _perf_arg := "--show-fps" in OS.get_cmdline_user_args()
+static func perf_shown() -> bool:
+	return show_perf or _perf_arg
+
+## TEXT SIZE: LARGE is on (the option; --text-large, or TEXT_LARGE=1 in the environment, for one run: screenshots).
+static var _text_arg := "--text-large" in OS.get_cmdline_user_args() or OS.get_environment("TEXT_LARGE") == "1"
+static func text_big() -> bool:
+	return text_large or _text_arg
 
 ## CAPTIONS now (the option, or --captions=0..2 for one run: tests and screenshots).
 static func captions_mode() -> int:
@@ -173,10 +196,58 @@ static func apply_frame_rate() -> void:
 	if DisplayServer.get_name() == "headless": return
 	var ml := Engine.get_main_loop()
 	if ml != null and ml.get_script() != null: return
+	if bench_free:   # the benchmark is measuring: no vsync, no cap (view/bench.gd)
+		if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED: DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = 0
+		return
 	var fr: int = FRAME_RATES[clampi(frame_rate, 0, FRAME_RATES.size() - 1)]
-	var want := DisplayServer.VSYNC_ENABLED if fr == 0 else DisplayServer.VSYNC_DISABLED
+	# A cap keeps vsync (no tearing) where the screen can show it evenly: under the refresh rate of a handheld's
+	# variable-refresh panel, or a cap the refresh rate divides by (30 on 60 Hz, 40 or 60 on 120 Hz). Any other
+	# cap runs without vsync, as it always has.
+	var keep_vsync := false
+	var hz := roundi(DisplayServer.screen_get_refresh_rate(DisplayServer.window_get_current_screen()))
+	if fr > 0 and hz > 0 and fr < hz: keep_vsync = Handheld.is_handheld() or hz % fr == 0
+	# A cap that IS the screen's refresh rate (60 on a 60 Hz screen: a handheld's default cap with its panel set to
+	# 60 Hz) is vsync and nothing more: without it the picture tears at a line that hardly moves.
+	var same := fr > 0 and hz > 0 and fr == hz
+	var want := DisplayServer.VSYNC_ENABLED if fr == 0 or keep_vsync or same else DisplayServer.VSYNC_DISABLED
 	if DisplayServer.window_get_vsync_mode() != want: DisplayServer.window_set_vsync_mode(want)
-	Engine.max_fps = fr if fr > 0 else 0
+	var cap := fr if fr > 0 and not same else 0
+	for extra in [_idle_cap, _pause_cap]:
+		if extra > 0 and (cap == 0 or extra < cap): cap = extra
+	Engine.max_fps = cap
+
+## The window was minimised (n frames a second at most) or restored (0): view/boot.gd. Saves the battery and the
+## fan while nobody can see the game; the fight itself keeps its 60 ticks a second.
+static func set_idle_cap(n: int) -> void:
+	if n == _idle_cap: return
+	_idle_cap = n
+	apply_frame_rate()
+
+## A cap for a window nobody is looking at or a paused fight is on: the frame rate says nothing about the
+## graphics card just now (AUTO RESOLUTION stands still: view/perf_guard.gd).
+static func extra_cap_on() -> bool:
+	return _idle_cap > 0 or _pause_cap > 0
+
+## A handheld's fight was paused (true) or resumed: a paused game left on the table shouldn't draw a still picture
+## 60 or 120 times a second. Desktops are left alone.
+static func set_paused(on: bool) -> void:
+	var n := PAUSED_FPS if on and Handheld.is_handheld() else 0
+	if n == _pause_cap: return
+	_pause_cap = n
+	apply_frame_rate()
+
+## First run (no settings file yet): what suits this machine. Graphics by the adapter (Gfx.auto_level). On a
+## handheld (view/handheld.gd): fullscreen, a 60 cap (its 120 Hz screen would otherwise run the battery down at
+## 120) and larger small text for the 7-inch screen (HUD SIZE stays 100%: the next size up shortens the names). All ordinary options: they are saved
+## the first time the player changes anything, and guessed again the same way until then.
+static func first_run_defaults() -> void:
+	first_run = true
+	gfx = Gfx.auto_level()
+	if Handheld.is_handheld():
+		fullscreen = true
+		frame_rate = FRAME_RATES.find(60)
+		text_large = true
 
 ## Make sure the three buses exist and carry the current volumes.
 static func apply_volumes() -> void:
@@ -204,6 +275,7 @@ static var survival_best := 0   # most fights won in one Survival run
 static var rec := {"fights": 0, "wins": 0, "kos": 0, "damage": 0, "arcade_clears": 0, "best_rank": "", "best_time": 0, "best_score": 0, "char_wins": {}}
 
 static func record_fight(char_id: String, won: bool, dmg: int, kos: int) -> void:
+	if Progress.debug_run(): return   # (a screenshot or debug run is not a fight: a picture of the results screen counted as a win in RECORDS, 2026-11-27)
 	rec["fights"] += 1
 	if won:
 		rec["wins"] += 1
@@ -214,6 +286,7 @@ static func record_fight(char_id: String, won: bool, dmg: int, kos: int) -> void
 	save_settings()
 
 static func record_arcade(rank: String, ticks: int, score: int = 0) -> void:
+	if Progress.debug_run(): return
 	rec["arcade_clears"] += 1
 	rec["best_score"] = maxi(int(rec.get("best_score", 0)), score)
 	const ORDER := "SABC"
@@ -245,7 +318,7 @@ static func load_settings() -> void:
 	if _loaded: return
 	_loaded = true
 	_load_settings_file()
-	if not gfx_saved: gfx = Gfx.auto_level()   # (first run: a preset that suits the graphics adapter)
+	if not gfx_saved: first_run_defaults()   # (first run: a graphics preset for the adapter, handheld defaults)
 	apply_language()
 	pad_ui_actions()
 
@@ -313,7 +386,12 @@ static func _load_settings_file() -> void:
 	gfx_scale = clampi(int(c.get_value("video", "gfx_scale", gfx_scale)), 0, Gfx.SCALES.size() - 1)
 	auto_res = bool(c.get_value("video", "auto_res", auto_res))
 	cb_colours = bool(c.get_value("video", "cb_colours", cb_colours))
-	frame_rate = clampi(int(c.get_value("video", "frame_rate", frame_rate)), 0, FRAME_RATES.size() - 1)
+	# (the cap is saved as frames a second; older files hold an index into the shorter list of that time)
+	var fps_saved: int = int(c.get_value("video", "frame_rate_fps", OLD_FRAME_RATES[clampi(int(c.get_value("video", "frame_rate", 0)), 0, OLD_FRAME_RATES.size() - 1)]))
+	frame_rate = maxi(FRAME_RATES.find(fps_saved), 0)
+	text_large = bool(c.get_value("access", "text_large", text_large))
+	show_perf = bool(c.get_value("video", "show_perf", show_perf))
+	renderer = clampi(int(c.get_value("video", "renderer", renderer)), 0, renderer_count() - 1)
 	rumble_on = bool(c.get_value("controls", "rumble", rumble_on))
 	ko_replay = clampi(int(c.get_value("video", "ko_replay", ko_replay)), 0, 2)
 	vol_music = clampi(int(c.get_value("audio", "vol_music", vol_music)), 0, 10)
@@ -356,14 +434,31 @@ static func _load_settings_file() -> void:
 		if r is Array and (r as Array).size() == 2 and str(r[0]) != "": recent_hosts.append([str(r[0]), clean_name(str(r[1]))])
 	recent_hosts = recent_hosts.slice(0, RECENT_MAX)
 
-const SETTINGS_VERSION := 1   # settings.cfg's [meta] version (0: written before it was stamped; nothing to migrate yet)
+## How many RENDERER choices this machine has: the DirectX 12 pair only on Windows.
+static func renderer_count() -> int:
+	return RENDERER_NAMES.size() if OS.get_name() == "Windows" else 2
+
+## The game is running on the renderer the RENDERER setting asks for (the graphics driver only counts on Windows:
+## elsewhere there is one).
+static func renderer_is_current(method: String, driver: String) -> bool:
+	var i := clampi(renderer, 0, renderer_count() - 1)
+	if method != String(RENDERER_METHODS[i]): return false
+	return OS.get_name() != "Windows" or driver == String(RENDERER_DRIVERS[i])
+
+const SETTINGS_VERSION := 2   # settings.cfg's [meta] version (0: written before it was stamped; 1: before 0.14.0's handheld options)
 static var _settings_version := SETTINGS_VERSION
 static var _settings_raw: ConfigFile = null   # the file as loaded: keys this build doesn't know are written back as they were
 
 ## Older settings brought up to SETTINGS_VERSION in place (from: the file's [meta] version, 0 = before it had one;
 ## the loader below already reads those older keys). A later format change adds its step here ("if from < 2: ...").
-static func _migrate_settings(_c: ConfigFile, _from: int) -> void:
-	pass
+static func _migrate_settings(c: ConfigFile, from: int) -> void:
+	if from < 2 and Handheld.is_handheld():
+		# A handheld that already has settings from before 0.14.0 never saw the handheld first-run defaults. Once:
+		# the new TEXT SIZE option starts on LARGE, and a FRAME RATE still on the VSYNC it came with becomes a 60
+		# cap (its 120 Hz screen otherwise runs the battery down at 120). A frame rate the player picked stays.
+		if not c.has_section_key("access", "text_large"): c.set_value("access", "text_large", true)
+		if not c.has_section_key("video", "frame_rate_fps") and int(c.get_value("video", "frame_rate", 0)) == 0:
+			c.set_value("video", "frame_rate_fps", 60)
 
 ## Make every value in a loaded settings file the type this build saves it as (want: what save_settings would
 ## write now): numbers and bools stand in for each other, a list must hold numbers if this build's does, a table
@@ -430,7 +525,12 @@ static func _settings_cfg() -> ConfigFile:
 	c.set_value("video", "gfx_scale", gfx_scale)
 	c.set_value("video", "auto_res", auto_res)
 	c.set_value("video", "cb_colours", cb_colours)
-	c.set_value("video", "frame_rate", frame_rate)
+	var fps_now: int = FRAME_RATES[clampi(frame_rate, 0, FRAME_RATES.size() - 1)]
+	c.set_value("video", "frame_rate_fps", fps_now)
+	c.set_value("video", "frame_rate", maxi(OLD_FRAME_RATES.find(fps_now), 1 if fps_now > 0 else 0))   # (for older builds: their nearest choice)
+	c.set_value("access", "text_large", text_large)
+	c.set_value("video", "show_perf", show_perf)
+	c.set_value("video", "renderer", renderer)
 	c.set_value("controls", "rumble", rumble_on)
 	c.set_value("video", "ko_replay", ko_replay)
 	c.set_value("audio", "vol_music", vol_music)

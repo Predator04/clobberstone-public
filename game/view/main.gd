@@ -399,7 +399,9 @@ func _ready() -> void:
 	var arrows := StoneArrows.new()   # off-screen stone arrows + the fast-forward chip (view/stone_arrows.gd)
 	arrows.main = self
 	add_child(arrows)
-	add_child(PerfGuard.new())   # AUTO RESOLUTION: steps the 3D resolution down if a fight can't hold 60 (view/perf_guard.gd)
+	perf = PerfGuard.new()   # AUTO RESOLUTION: steps the 3D resolution down if a fight can't hold 60 (view/perf_guard.gd)
+	add_child(perf)
+	if "--bench" in args: add_child(Bench.new(self))   # BENCHMARK (Options > GRAPHICS SETTINGS): view/bench.gd
 	CutIn.warm(hud)   # (the Clobber Mode cut-in's shader, compiled now instead of at the first transformation)
 	var online := false
 	for a in args:
@@ -2117,7 +2119,7 @@ func _lab_setup() -> void:
 		pc.anchor_top = 0.22; pc.anchor_bottom = 0.22
 		root.add_child(pc)
 		var l := Label.new()
-		l.add_theme_font_size_override("font_size", 19)
+		l.add_theme_font_size_override("font_size", UiTheme.fs(19))
 		l.add_theme_color_override("font_color", UiTheme.CREAM)
 		l.add_theme_constant_override("outline_size", 0)
 		l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED   # (translated piece by piece already)
@@ -2212,7 +2214,7 @@ func _show_lab_page(v: VBoxContainer, page: String, focus_i := 0) -> void:
 		sub.text = (tr("%s: %d / %d done") % [tr(str(def["name"])), n_done, lab.trials.size()]) + "   ·   " + tr("All of them: the challenge \"Trial Run\"")
 		sub.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sub.add_theme_font_size_override("font_size", 20)
+		sub.add_theme_font_size_override("font_size", UiTheme.fs(20))
 		v.add_child(sub)
 		for i in lab.trials.size():
 			var t: Dictionary = lab.trials[i]
@@ -2228,7 +2230,7 @@ func _show_lab_page(v: VBoxContainer, page: String, focus_i := 0) -> void:
 		b.text = String(r[0]).to_upper()
 		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		b.custom_minimum_size = Vector2(640, 50)
-		b.add_theme_font_size_override("font_size", 22)
+		b.add_theme_font_size_override("font_size", UiTheme.fs(22))
 		var act: Callable = r[1]
 		var idx := btns.size()
 		b.pressed.connect(func():
@@ -2239,7 +2241,7 @@ func _show_lab_page(v: VBoxContainer, page: String, focus_i := 0) -> void:
 	var back := Button.new()
 	back.text = "Back"
 	back.custom_minimum_size = Vector2(0, 50)
-	back.add_theme_font_size_override("font_size", 22)
+	back.add_theme_font_size_override("font_size", UiTheme.fs(22))
 	back.pressed.connect(_pause_back)
 	v.add_child(back)
 	btns.append(back)
@@ -3346,9 +3348,54 @@ func _hitch_check(delta: float) -> void:
 		print("[hitch] %.0f ms at %.1f s  (ticks %.0f ms, frame script %.0f ms; pipelines built: %d while drawing, %d ahead; objects %+d, nodes %d, draws %d)" % [delta * 1000.0, _hitch_t,
 			_tick_prev / 1000.0, _proc_prev / 1000.0, pd - _hitch_pd, ps - _hitch_ps, objs - _hitch_objs,
 			int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
+	if _hitch_t > 1.0 and state != null:   # (the run's totals, for --perf-log's last line: tools/cold_start_test.sh)
+		_sum_pd += pd - _hitch_pd
+		_sum_ps += ps - _hitch_ps
+		_sum_frames += 1
+		if delta > 0.025: _sum_over25 += 1
+		_sum_worst = maxf(_sum_worst, delta)
 	_hitch_objs = objs
 	_hitch_pd = pd
 	_hitch_ps = ps
+
+var _sum_pd := 0
+var _sum_ps := 0
+var _sum_frames := 0
+var _sum_over25 := 0
+var _sum_worst := 0.0
+var perf: PerfGuard = null
+var _perf_label: Label = null
+var _perf_shown := ""
+
+## The frame-rate readout (pause menu > Frame rate display): one small line in the top right corner with the frame
+## rate, the graphics card's time per frame, the 3D resolution, the preset and the renderer, once a second. For
+## tuning a handheld's power mode against the game's settings, and for telling someone else what a machine does.
+func _perf_readout() -> void:
+	if not GameConfig.perf_shown() or perf == null or hud == null:
+		if _perf_label != null: _perf_label.visible = false
+		return
+	if _perf_label == null:
+		_perf_label = UiTheme.body("", 20)
+		_perf_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_perf_label.anchor_left = 1.0; _perf_label.anchor_right = 1.0
+		_perf_label.offset_left = -900; _perf_label.offset_right = -18; _perf_label.offset_top = 44; _perf_label.offset_bottom = 76
+		_perf_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		_perf_label.add_theme_constant_override("outline_size", 6)
+		_perf_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hud.add_child(_perf_label)
+	_perf_label.visible = true
+	var v := get_viewport()
+	var method := RenderingServer.get_current_rendering_method()
+	var text := "%d fps  ·  %.1f ms  ·  3D %d%%  ·  %s  ·  %s%s" % [roundi(perf.last_fps), perf.last_gpu_ms, roundi(v.scaling_3d_scale * 100.0),
+		String(Gfx.NAMES[Gfx.level()]).to_upper(), ("LIGHT" if method == "mobile" else ("OPENGL" if method == "gl_compatibility" else "STANDARD")) + (" DX12" if RenderingServer.get_current_rendering_driver_name() == "d3d12" else ""),
+		"  ·  HANDHELD" if Handheld.is_handheld() else ""]
+	if text != _perf_shown:
+		_perf_shown = text
+		_perf_label.text = text
+
+func _run_summary() -> void:
+	if "--perf-log" in OS.get_cmdline_user_args():
+		print("[run] %d frames; over 25 ms: %d; worst %.0f ms; shader pipelines built while drawing %d, ahead of use %d" % [_sum_frames, _sum_over25, _sum_worst * 1000.0, _sum_pd, _sum_ps])
 
 ## A piece of the frame that took over 8 ms is named in the log ("[slow] items took 50 ms"): what a [hitch] was.
 var _lap_us := 0
@@ -3454,6 +3501,7 @@ func _frame(delta: float) -> void:
 	_lap("stage")
 	_update_camera(delta)
 	hud.refresh(state, state.wins, t)
+	_perf_readout()
 	_lap("camera and HUD")
 	if Time.get_ticks_msec() < vs_until: hud.banner.text = ""   # (READY... would show through the VS splash, between the fighters)
 	if stage_node != null and stage_node.has_method("phase_text") and state.round_over == 0 and not Sim.is_sudden_death(state):
@@ -3776,6 +3824,7 @@ func _toggle_pause(focus_i := 0, quick := false) -> void:
 		_close_pause(true)
 		return
 	_pause_sub = ""
+	GameConfig.set_paused(true)
 	pause_menu = CanvasLayer.new()
 	pause_menu.layer = 10
 	pause_menu.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -3839,6 +3888,10 @@ func _toggle_pause(focus_i := 0, quick := false) -> void:
 		GameConfig.shake_amt = (clampi(GameConfig.shake_amt, 0, 4) + 1) % 5   # off, 25%, 50%, 75%, 100%
 		GameConfig.save_settings()
 		_pause_reopen(), "shake"])
+	items.append([tr("Frame rate display: ") + (tr("On") if GameConfig.show_perf else tr("Off")), func():
+		GameConfig.show_perf = not GameConfig.show_perf
+		GameConfig.save_settings()
+		_pause_reopen(), "monitor"])
 	items.append([tr("Music: ") + (tr("On") if GameConfig.music_on else tr("Off")), func():
 		sfx.set_music_on(not GameConfig.music_on)
 		_pause_reopen(), "music"])
@@ -4052,7 +4105,7 @@ func _show_moves(v: VBoxContainer) -> void:
 		var bl := Label.new()
 		bl.text = tr("%s buttons (%s): %s") % [tr("Your") if net != null else "P%d" % (p + 1), LocalInput.device_name(p), LocalInput.controls_line(p)]
 		bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		bl.add_theme_font_size_override("font_size", 17)
+		bl.add_theme_font_size_override("font_size", UiTheme.fs(17))
 		bl.modulate = Color(1, 1, 1, 0.75)
 		col.add_child(bl)
 	var modes_first: bool = training or Sim.party_on(state)   # (in a party mode or Training, its own lines come first)
@@ -4139,14 +4192,14 @@ func _moves_section(col: VBoxContainer, heading: String, rows: Array) -> void:
 		var k := Label.new()
 		k.text = str(r[0])
 		k.custom_minimum_size = Vector2(360, 0)
-		k.add_theme_font_size_override("font_size", 21)
+		k.add_theme_font_size_override("font_size", UiTheme.fs(21))
 		k.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
 		g.add_child(k)
 		var d := Label.new()
 		d.text = str(r[1])
 		d.custom_minimum_size = Vector2(600, 0)
 		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		d.add_theme_font_size_override("font_size", 21)
+		d.add_theme_font_size_override("font_size", UiTheme.fs(21))
 		g.add_child(d)
 
 
@@ -4213,6 +4266,8 @@ func _show_sound(v: VBoxContainer) -> void:
 ## Pause menu page: rebind keys and pad buttons.
 func _show_controls(v: VBoxContainer) -> void:
 	_pause_enter_sub("controls")
+	var ps := pause_menu.get_node_or_null("PauseScreen")
+	if ps != null and ps.get("hints") != null: ps.hints.visible = false   # (this page runs to the foot of the screen and has its own help line)
 	for c in v.get_children(): c.queue_free()
 	var box := PanelContainer.new()   # the navy slab the other pages sit on
 	var bsb := UiTheme.slab(Color(0.05, 0.07, 0.18, 0.92), UiTheme.INK, 8, 22, 4)
@@ -4265,6 +4320,7 @@ func _close_pause(fade := false) -> void:
 		pause_menu = null
 	_pause_sub = ""
 	pause_seat = -1
+	GameConfig.set_paused(false)
 	get_tree().paused = false
 	_hud_texts_visible(true)
 	if lab != null: _lab_refresh()
@@ -5645,4 +5701,5 @@ func _fit_above_hud(pts: Array[Vector3]) -> void:
 	cam_fix = clampf(lerpf(cam_fix, want, 0.2), 0.0, 5.0)
 
 func _exit_tree() -> void:
+	_run_summary()
 	Engine.time_scale = 1.0   # (never leave the game in slow motion)

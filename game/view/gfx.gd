@@ -74,6 +74,17 @@ static func fx_k() -> float: return float(FX_K[fx()])
 ## Ink outlines and rim light on the fighters, live 3D HUD portraits (off at EFFECTS LOW).
 static func detail() -> bool: return fx() > 0
 
+## How coarse a model may be drawn: the pixels of error a simpler version of a mesh may show before the engine
+## uses it (Viewport.mesh_lod_threshold; Godot's default is 1). A frame of a fight is 1.1 to 1.45 million triangles
+## at 1 px, 71% of that at 2 px, 64% at 4 px and 47% at 8 px, and at 1080p the models look the same in a frozen
+## frame at all four (art/audit/lod/lod_compare.jpg, tests/lod_probe.gd, 2026-11-27). A desktop graphics card
+## doesn't notice; a handheld's chip draws far fewer triangles a second. By EFFECTS DETAIL: HIGH 1, MEDIUM 2,
+## LOW 4; doubled on a handheld, whose 7-inch 1080p screen has pixels a third the size of a monitor's.
+static func lod_px() -> float:
+	var px: float = [4.0, 2.0, 1.0][clampi(fx(), 0, 2)]
+	if Handheld.is_handheld(): px *= 2.0
+	return px
+
 ## Switch to CUSTOM keeping what the current preset does (before one setting is changed on its own).
 static func to_custom() -> void:
 	if level() == CUSTOM: return
@@ -122,9 +133,32 @@ static func msaa_of(a: int) -> int:
 static func aa_pending() -> bool:
 	return aa_boot >= 0 and msaa_of(aa_boot) != msaa_of(aa())
 
+## RENDERER (GameConfig.renderer) wants another renderer than the one this session runs on: it starts the next
+## time the game is opened (view/boot.gd). Never while the engine fell back to OpenGL: there is no choice then.
+static func renderer_pending() -> bool:
+	var now := RenderingServer.get_current_rendering_method()
+	if not GameConfig.RENDERER_METHODS.has(now): return false
+	if GameConfig.renderer_is_current(now, RenderingServer.get_current_rendering_driver_name()): return false
+	return GameConfig.renderer != 0 or GameConfig.renderer_forced   # (STANDARD on a start nobody forced: whatever the engine chose is it)
+
 ## AUTO RESOLUTION's current share of the 3D resolution (this session; view/perf_guard.gd moves it), on top of
 ## RENDER SCALE.
 static var res_scale := 1.0
+
+## The upscaler this session started with (Viewport.SCALING_3D_MODE_*): FSR 1 when the game opened below 100%
+## on the Forward+ renderer, plain bilinear otherwise. Never switched after. Whenever Godot rebuilds its 3D
+## buffers there is a small chance of a "slow spell": the graphics card takes up to eleven times longer per frame
+## for about eight seconds, then recovers by itself (measured 2026-11-27, tests/scale_stick.gd: 17 ms for 3 s,
+## 10 ms for 5 s, then 1.4 ms again; 1 change in 170 with the upscaler left alone). Switching between bilinear and
+## FSR brought one on in most tries (tests/scale_sweep.gd: 8-20 ms at 95-70% right after the switch), so that
+## switch is not made on a live viewport: same rule as MSAA. -1 until the first apply_viewport.
+static var upscaler_boot := -1
+
+## RENDER SCALE is under 100% but the game opened at 100% (or the other way round): the sharper FSR upscaling comes
+## in (or goes) the next time the game is opened; until then the picture is upscaled the way it started.
+static func upscaler_pending() -> bool:
+	if upscaler_boot < 0 or compat() or RenderingServer.get_current_rendering_method() != "forward_plus": return false
+	return (render_scale() < 0.999) != (upscaler_boot == Viewport.SCALING_3D_MODE_FSR)
 
 static func apply_viewport(vp: Viewport) -> void:
 	_hook()
@@ -141,8 +175,12 @@ static func apply_viewport(vp: Viewport) -> void:
 	# FSR 1 sharpens the upscale; the Compatibility renderer has bilinear only. AUTO RESOLUTION (PerfGuard) lowers
 	# it further while a fight can't hold 60.
 	var s := maxf(render_scale() * (res_scale if GameConfig.auto_res else 1.0), 0.4)
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if s < 0.999 and not compat() else Viewport.SCALING_3D_MODE_BILINEAR
+	if upscaler_boot < 0:
+		var fsr := s < 0.999 and not compat() and RenderingServer.get_current_rendering_method() == "forward_plus"
+		upscaler_boot = Viewport.SCALING_3D_MODE_FSR if fsr else Viewport.SCALING_3D_MODE_BILINEAR
+		vp.scaling_3d_mode = upscaler_boot
 	vp.scaling_3d_scale = s
+	if not is_equal_approx(vp.mesh_lod_threshold, lod_px()): vp.mesh_lod_threshold = lod_px()   # (rebuilds nothing)
 	RenderingServer.directional_shadow_atlas_set_size(4096 if shadows() >= 2 else 2048, true)
 
 ## Every particle emitter, wherever it is made, follows EFFECTS (connected once, from apply_viewport).

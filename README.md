@@ -108,6 +108,39 @@ Plug it back in, or press any button on another pad, to carry on.
 Drop, Jump, Action, and the two special shortcuts) and their keyboard keys (P1: keyboard 1, P2: keyboard 2),
 and each page has its own reset. Player 2 also has a laptop layout there. Bindings are saved. F11 toggles fullscreen.
 
+## Handhelds and low-end PCs
+
+The game recognises a handheld gaming PC (ROG Ally, Legion Go, MSI Claw, Steam Deck and the like) the first time it
+runs and starts with settings that suit one: fullscreen, a 60 frames-a-second cap, larger small text, and the
+MEDIUM graphics preset with AUTO RESOLUTION on. Everything is played with the built-in pad, including text entry.
+All of it can be changed under **Options**:
+
+- **FRAME RATE**: VSYNC, or a cap of 30, 40, 45, 60, 90, 120 or 144. A lower cap is the biggest battery saver.
+- **GRAPHICS SETTINGS > AUTO RESOLUTION**: draws the 3D world a little smaller while a fight can't hold the frame
+  rate (the HUD stays sharp), and goes back up when there is room.
+- **GRAPHICS SETTINGS > RENDERER: LIGHT**: a simpler renderer with about a quarter less work for the graphics
+  card. It starts the next time the game is opened. If it ever fails to start, the game goes back to STANDARD.
+  **STANDARD DX12** and **LIGHT DX12** are the same two drawn with DirectX 12 instead of Vulkan, for a machine
+  whose Vulkan driver draws the picture wrongly. Whether it is faster or slower depends on the machine: the
+  benchmark tells you what it does on yours.
+- **GRAPHICS SETTINGS > BENCHMARK**: half a minute of a four-fighter match with the frame rate uncapped, then
+  what the machine made of it at the settings it is on: frames a second on average and in the slowest moments,
+  the graphics card's time per frame, and whether there is room to spare. Run it once per power mode, preset or
+  renderer to compare them. Every result is also added to `benchmark.txt` in the game's data folder
+  (`%APPDATA%\Godot\app_userdata\Clobberstone`).
+- **ACCESSIBILITY > TEXT SIZE: LARGE** and **HUD SIZE** for a small screen or a TV across the room.
+- A paused fight on a handheld is drawn 30 times a second, and a minimised window 10 times a second.
+- **Pause menu > FRAME RATE DISPLAY** shows the frame rate, the graphics card's time per frame, the 3D resolution,
+  the preset and the renderer in a corner of the fight: handy while tuning a handheld's power mode.
+
+If the game suddenly runs many times slower than it should on a PC with a good graphics card, other programs have
+probably filled the card's memory (local AI tools that keep their models loaded, a second game): the benchmark
+says so when that is the case, and `python tools/vram_holders.py` lists who holds it. Close them and it is back.
+
+If the picture is wrong or the game won't start on a PC, these launch options pick another way of drawing it:
+`--rendering-driver d3d12`, `--rendering-driver vulkan`, or `--rendering-driver opengl3 --rendering-method
+gl_compatibility` (the plainest, for old graphics cards). `--gfx=low` starts on the LOW preset.
+
 ## Download and play
 
 There is no ready-made download here yet: build it yourself (below).

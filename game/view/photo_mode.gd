@@ -640,12 +640,12 @@ func _build_ui() -> void:
 		var nl := Label.new()
 		nl.text = tr(String(ROWS[r]))
 		nl.custom_minimum_size = Vector2(230, 0)
-		nl.add_theme_font_size_override("font_size", 22)
+		nl.add_theme_font_size_override("font_size", UiTheme.fs(22))
 		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(nl)
 		var vl := Label.new()
 		vl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		vl.add_theme_font_size_override("font_size", 22)
+		vl.add_theme_font_size_override("font_size", UiTheme.fs(22))
 		vl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		h.add_child(vl)
@@ -659,14 +659,14 @@ func _build_ui() -> void:
 		var b := Button.new()
 		b.text = tr(String(it[0]))
 		b.focus_mode = Control.FOCUS_NONE
-		b.add_theme_font_size_override("font_size", 20)
+		b.add_theme_font_size_override("font_size", UiTheme.fs(20))
 		b.pressed.connect(it[1])
 		bh.add_child(b)
 	if OS.has_feature("pc"):
 		_folder_btn = Button.new()
 		_folder_btn.text = tr("OPEN FOLDER")
 		_folder_btn.focus_mode = Control.FOCUS_NONE
-		_folder_btn.add_theme_font_size_override("font_size", 20)
+		_folder_btn.add_theme_font_size_override("font_size", UiTheme.fs(20))
 		_folder_btn.pressed.connect(open_folder)
 		bh.add_child(_folder_btn)
 	var hint_box := PanelContainer.new()   # (a dark strip behind the keys: they read over a bright stage)
@@ -679,7 +679,7 @@ func _build_ui() -> void:
 	root.add_child(hint_box)
 	_hint = Label.new()
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.add_theme_font_size_override("font_size", 19)
+	_hint.add_theme_font_size_override("font_size", UiTheme.fs(19))
 	_hint.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.1))
 	_hint.add_theme_constant_override("outline_size", 6)
 	_hint.text = tr("Move: WASD / left stick    Turn: mouse drag, IJKL / right stick    Zoom: wheel, U O / triggers    Lower / raise: Q E / LB RB") \
@@ -695,7 +695,7 @@ func _build_ui() -> void:
 	_toast_box.visible = false
 	root.add_child(_toast_box)
 	_toast = Label.new()
-	_toast.add_theme_font_size_override("font_size", 22)
+	_toast.add_theme_font_size_override("font_size", UiTheme.fs(22))
 	_toast.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	_toast_box.add_child(_toast)
 

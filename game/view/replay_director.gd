@@ -330,7 +330,7 @@ func _show_bars(title: String) -> void:
 		var skip := Label.new()
 		skip.name = "Skip"
 		skip.text = "ANY BUTTON: SKIP"
-		skip.add_theme_font_size_override("font_size", 22)
+		skip.add_theme_font_size_override("font_size", UiTheme.fs(22))
 		skip.modulate = Color(1, 1, 1, 0.65)
 		_bars.add_child(skip)
 	(_bars.get_node("Sub") as Label).text = title
@@ -673,7 +673,7 @@ func _th_build_ui() -> void:
 	_th_status.add_theme_color_override("font_color", UiTheme.CREAM)
 	_th_panel.add_child(_th_status)
 	_th_hint = Label.new()
-	_th_hint.add_theme_font_size_override("font_size", 19)
+	_th_hint.add_theme_font_size_override("font_size", UiTheme.fs(19))
 	_th_hint.modulate = Color(1, 1, 1, 0.75)
 	_th_hint.text = "Space / A: pause    F / RB: frame step    Up / Down: speed    Left / Right: 5 s back / on    C / Y: camera    H / X: hide HUD    V / LB: save clip    G / R3: photo    Esc / B: back"
 	_th_panel.add_child(_th_hint)

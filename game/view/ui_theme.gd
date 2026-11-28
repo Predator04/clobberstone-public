@@ -171,7 +171,18 @@ static func theme() -> Theme:
 	return t
 
 ## A shouted line: Luckiest Guy, a colour, a thick navy outline.
-static func title(text: String, size := 64, col := GOLD) -> Label:
+## TEXT SIZE: LARGE (Options > ACCESSIBILITY; on by default on a handheld) draws small print bigger, for a 7-inch
+## 1080p screen or a TV across the room: anything under 26 px goes up 3 px and to at least 22 px. Titles and big
+## labels are left alone. Every small font size in the menus and the HUD goes through this.
+## bump: dense places (a grid of cards, a row of buttons that only just fits) pass 1 or 2 and get only that much
+## bigger, or 0 to stay as they are.
+static func fs(size: int, bump := 3) -> int:
+	if size >= 26 or bump <= 0 or not GameConfig.text_big(): return size
+	if bump < 3: return size + bump
+	return mini(26, maxi(22, size + 3))
+
+static func title(text: String, size := 64, col := GOLD, bump := 3) -> Label:
+	size = fs(size, bump)
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_override("font", font())
@@ -229,7 +240,8 @@ static func juice_tree(n: Node) -> void:
 	for ch in n.get_children(): juice_tree(ch)
 
 ## Ordinary text (the plain font; dark on cream panels when dark = true).
-static func body(text: String, size := 22, dark := false) -> Label:
+static func body(text: String, size := 22, dark := false, bump := 3) -> Label:
+	size = fs(size, bump)
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)
@@ -305,12 +317,12 @@ static func chunky_slider(sl: Slider) -> void:
 	sl.add_theme_stylebox_override("focus", fo)
 
 ## A badge: "1P" in a rounded pill of the player's colour.
-static func badge(text: String, col: Color, size := 26) -> PanelContainer:
+static func badge(text: String, col: Color, size := 26, bump := 3) -> PanelContainer:
 	var p := PanelContainer.new()
 	var s := slab(col, INK, 4, 14, 4)
 	s.content_margin_left = 12; s.content_margin_right = 12; s.content_margin_top = 2; s.content_margin_bottom = 2
 	p.add_theme_stylebox_override("panel", s)
-	var l := title(text, size, Color.WHITE)
+	var l := title(text, size, Color.WHITE, bump)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	p.add_child(l)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
