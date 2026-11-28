@@ -595,6 +595,12 @@ func _select_hint() -> String:
 	for i in 4: mv.append(LocalInput.key_name(int(LocalInput.kb[0][[0, 2, 1, 3][i]])))
 	var mvs := "".join(mv) if "".join(mv).length() == 4 else "/".join(mv)
 	var parts := PackedStringArray()
+	if not LocalInput.kb_seen:   # (no key pressed this session: a handheld, or a pad-only couch. Pad words only)
+		parts.append(tr("Stick / D-pad: choose   ·   A: pick"))
+		if _max_players() > 1: parts.append(tr("Another pad: any button to join"))
+		if _any_costumes(): parts.append(tr("Costume: Y"))
+		parts.append(tr("Back: B"))
+		return "      ·      ".join(parts)
 	parts.append(tr("P1: %s + %s") % [mvs, LocalInput.key_name(int(LocalInput.kb[0][4]))])
 	if _max_players() > 1:
 		parts.append(tr("Another pad: any button to join"))
@@ -2269,6 +2275,10 @@ func _free_pad_press(dev: int, btn: int, act: String, ms: int) -> void:
 	if LocalInput.claimed_seat(dev) >= 0 or LocalInput.twin_seat(dev, btn, ms) >= 0: return
 	if not dev in LocalInput.connected(): return
 	var joins := act == "start" or act == "seat" or (act in ["ok", "back", "costume"] and not _p1_takes_pad())
+	# no key pressed yet this session (a handheld: pad and touch only): P1 has nothing to play on, so even Start
+	# makes this pad P1's instead of seating it as P2 (it used to, after a tap on the touch screen, and the select
+	# screen then waited for a P1 that had no device)
+	if act == "start" and _p1_takes_pad() and not LocalInput.kb_seen: joins = false
 	if _max_players() == 1:
 		LocalInput.claim_pad(0, dev)
 		_hello_pad(0)

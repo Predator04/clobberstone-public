@@ -2049,7 +2049,7 @@ func _training_track() -> void:
 	tr_prev_hp = hp
 	if hud == null: return
 	var now := ((tr("COMBO  %d hit  %d damage") if tr_hits == 1 else tr("COMBO  %d hits  %d damage")) % [tr_hits, tr_dmg]) if tr_live else (tr("Last: ") + tr_last if tr_last != "" else tr("Hit the dummy!"))
-	hud.set_note(tr("TRAINING   Dummy: %s   |   %s   |   Best: %d   (Esc: options)") % [tr(DUMMY_MODES[dummy_mode]), now, tr_best])
+	hud.set_note((tr("TRAINING   Dummy: %s   |   %s   |   Best: %d   (Start: options)") if LocalInput.seat_uses_pad(0) else tr("TRAINING   Dummy: %s   |   %s   |   Best: %d   (Esc: options)")) % [tr(DUMMY_MODES[dummy_mode]), now, tr_best])
 
 ## A spot `dist` mm from P1 (towards the dummy first, then round P1) on P1's own floor: not up on a table or inside a
 ## block. Falls back to the first spot tried. (The same idea as the lesson's own placing.)
@@ -2197,14 +2197,15 @@ func _show_lab_page(v: VBoxContainer, page: String, focus_i := 0) -> void:
 		rows.append([tr("Stones held: ") + tr(TrainingLab.STONE_OPTS[lab.stones]), func(): lab.stones = (lab.stones + 1) % TrainingLab.STONE_OPTS.size()])
 		var ik: int = TrainingLab.ITEMS[lab.item]
 		rows.append([tr("Item: ") + (tr(TrainingLab.item_title(ik)) if ik != 0 else tr("None")), func(): lab.item = (lab.item + 1) % TrainingLab.ITEMS.size()])
-		rows.append([tr("Control dummy: ") + (tr("On") if lab.control else tr("Off")) + "  (F3)", func(): lab.control = not lab.control])
+		var fk := func(k: String) -> String: return "" if LocalInput.seat_uses_pad(0) else "  (" + k + ")"   # (the keyboard's shortcut, for a keyboard player)
+		rows.append([tr("Control dummy: ") + (tr("On") if lab.control else tr("Off")) + fk.call("F3"), func(): lab.control = not lab.control])
 		if lab.rec_mode == TrainingLab.REC_ON:
-			rows.append([tr("Stop recording") + "  (F4)", func(): lab.stop_recording()])
+			rows.append([tr("Stop recording") + fk.call("F4"), func(): lab.stop_recording()])
 		else:
-			rows.append([tr("Record dummy (10 s)") + "  (F4)", func():
+			rows.append([tr("Record dummy (10 s)") + fk.call("F4"), func():
 				lab.start_recording()
 				_close_pause()])
-		rows.append([(tr("Playback: ") + (tr("On") if lab.rec_mode == TrainingLab.REC_PLAY else tr("Off")) + "  (F6)") if not lab.rec.is_empty() else tr("Playback: nothing recorded yet"), func(): lab.toggle_playback()])
+		rows.append([(tr("Playback: ") + (tr("On") if lab.rec_mode == TrainingLab.REC_PLAY else tr("Off")) + fk.call("F6")) if not lab.rec.is_empty() else tr("Playback: nothing recorded yet"), func(): lab.toggle_playback()])
 	else:
 		var def: Dictionary = FighterDB.defs[int(slots[0]["char"])]
 		var sub := Label.new()
@@ -4171,9 +4172,10 @@ func _moves_modes(col: VBoxContainer) -> void:
 		["STONE KEEPER", "1 point a second for each stone you hold (5 in Clobber Mode)"],
 		["KING OF THE HILL", "2 points a second alone in the ring (it moves every 20 s)"],
 		["BOMB TAG", "Hit to pass the bomb; 1 point a second while you don't have it"]])
-	_moves_section(col, "TRAINING TOOLS", [
-		["F2 · F3 · F4 · F6 · F7 / F8", "Info display · control dummy · record · playback · reset centre / wall"],
-		["Pause menu", "Dummy settings, Combo trials, Record, Playback, Reset, Info display"]])
+	var tools := [["Pause menu", "Dummy settings, Combo trials, Record, Playback, Reset, Info display"]]
+	if not LocalInput.seat_uses_pad(0):   # (the F-keys: a keyboard player's shortcuts)
+		tools.push_front(["F2 · F3 · F4 · F6 · F7 / F8", "Info display · control dummy · record · playback · reset centre / wall"])
+	_moves_section(col, "TRAINING TOOLS", tools)
 
 ## A move list section: a heading, then one move a line: what to press (gold) and what it does.
 func _moves_section(col: VBoxContainer, heading: String, rows: Array) -> void:

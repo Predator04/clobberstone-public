@@ -415,11 +415,12 @@ func info_lines(s: SimState) -> Array:
 	var stn: String = _tx(STATE_NAMES[st]) if st >= 0 and st < STATE_NAMES.size() else "?"
 	if d[D.F_HITSTUN] > 0: stn += " (%d)" % d[D.F_HITSTUN]
 	out.append(_tx("Dummy: %s") % stn)
+	var pad := LocalInput.seat_uses_pad(0)   # (a pad player: the same things are in the pause menu; no F-key names)
 	match rec_mode:
-		REC_ON: out.append(_tx("● REC %.1f / %d s  (F4: stop)") % [rec.size() / 60.0, REC_MAX / 60])
-		REC_PLAY: out.append(_tx("▶ PLAYBACK %.1f s  (F6: stop)") % (rec.size() / 60.0))
-	if control and rec_mode == REC_OFF: out.append(_tx("You are driving the dummy (F3: back)"))
-	out.append(_tx("F2 hide · F3 drive dummy · F4 record · F6 play · F7/F8 reset"))
+		REC_ON: out.append((_tx("● REC %.1f / %d s  (pause menu: stop)") if pad else _tx("● REC %.1f / %d s  (F4: stop)")) % [rec.size() / 60.0, REC_MAX / 60])
+		REC_PLAY: out.append((_tx("▶ PLAYBACK %.1f s  (pause menu: stop)") if pad else _tx("▶ PLAYBACK %.1f s  (F6: stop)")) % (rec.size() / 60.0))
+	if control and rec_mode == REC_OFF: out.append(_tx("You are driving the dummy (pause menu: back)") if pad else _tx("You are driving the dummy (F3: back)"))
+	out.append(_tx("Pause menu: drive the dummy, record, play, reset, hide this") if pad else _tx("F2 hide · F3 drive dummy · F4 record · F6 play · F7/F8 reset"))
 	return out
 
 ## The trial checklist: the title, then one line per step with its tick.

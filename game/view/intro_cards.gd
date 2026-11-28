@@ -32,7 +32,7 @@ const CARDS := {
 		["res://assets/adventure/node_boss.png", "Your life carries over between fights: reach the boss!"]]],
 	"training": ["TRAINING", "res://assets/menu/mode_training.png", [
 		["res://assets/menu/mode_options.png", "Pause: dummy settings, combo trials, reset position"],
-		["res://assets/menu/mode_howto.png", "Keys: F2 info, F4 record, F6 playback, F7 / F8 reset"],
+		["res://assets/menu/mode_howto.png", "Keyboard shortcuts: F2 info, F4 record, F6 playback, F7 / F8 reset"],
 		["res://assets/badges/medal_gold.png", "Clear a fighter's 3 combo trials for a challenge"]]],
 	"photo": ["PHOTO MODE", "res://assets/menu/mode_extras.png", [
 		["res://assets/menu/mode_options.png", "Move: left stick or WASD; turn: right stick or the mouse"],

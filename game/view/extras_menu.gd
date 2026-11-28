@@ -982,7 +982,7 @@ func _show_theater() -> void:
 					_flash("The video didn't come out: try again, or SAVE CLIP a shorter one")
 					return
 				_flash(tr("Video saved: ") + out.get_file())
-				OS.shell_open(ClipExport.clips_dir()))
+				if not Handheld.is_handheld(): OS.shell_open(ClipExport.clips_dir()))   # (not on a handheld: a file window over the game, with no mouse to close it)
 			_flash("Recording the video in a second window (it closes by itself)..." if started else "Couldn't start the video export"))
 		vb.mouse_entered.connect(func(): if not vb.disabled: vb.grab_focus())
 		line.add_child(b)

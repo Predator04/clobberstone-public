@@ -135,5 +135,14 @@
  "Holds %d frames a second at these settings.": "在这些设置下能稳住每秒 %d 帧。",
  "Falls short of %d frames a second: try a lower preset, RENDER SCALE, RENDERER: LIGHT or a lower FRAME RATE.": "达不到每秒 %d 帧：试试更低的画质档、渲染比例、“渲染器：轻量”或更低的帧率。",
  "Press any button to go back": "按任意键返回",
- "The graphics card's memory is full: other programs are holding it (a local AI tool, another game). Close them and run this again: the game is drawing many times slower than it can.": "显卡的显存已满：被其他程序占用（本地 AI 工具、另一个游戏）。请关闭它们后再测一次：游戏现在的绘制速度比应有的慢很多倍。"
+ "The graphics card's memory is full: other programs are holding it (a local AI tool, another game). Close them and run this again: the game is drawing many times slower than it can.": "显卡的显存已满：被其他程序占用（本地 AI 工具、另一个游戏）。请关闭它们后再测一次：游戏现在的绘制速度比应有的慢很多倍。",
+ "Stick / D-pad: choose   ·   A: pick": "摇杆 / 十字键：选择   ·   A：确定",
+ "Costume: Y": "服装：Y",
+ "Back: B": "返回：B",
+ "TRAINING   Dummy: %s   |   %s   |   Best: %d   (Start: options)": "训练   假人：%s   |   %s   |   最佳：%d   （Start：选项）",
+ "● REC %.1f / %d s  (pause menu: stop)": "● 录制 %.1f / %d 秒  （暂停菜单：停止）",
+ "▶ PLAYBACK %.1f s  (pause menu: stop)": "▶ 回放 %.1f 秒  （暂停菜单：停止）",
+ "You are driving the dummy (pause menu: back)": "你正在操控假人（暂停菜单：返回）",
+ "Pause menu: drive the dummy, record, play, reset, hide this": "暂停菜单：操控假人、录制、回放、重置、隐藏此信息",
+ "Keyboard shortcuts: F2 info, F4 record, F6 playback, F7 / F8 reset": "键盘快捷键：F2 信息，F4 录制，F6 回放，F7 / F8 重置"
 }

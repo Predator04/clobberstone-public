@@ -83,6 +83,11 @@ func _renderer_check() -> bool:
 	if pick == 0 or GameConfig.renderer_is_current(now, RenderingServer.get_current_rendering_driver_name()):
 		if FileAccess.file_exists(TRIAL): DirAccess.remove_absolute(ProjectSettings.globalize_path(TRIAL))
 		return false
+	if FileAccess.file_exists(TRIAL) and Time.get_unix_time_from_system() - FileAccess.get_modified_time(TRIAL) < 20:
+		# a marker only seconds old: another copy is starting on that renderer right now (the game was opened twice
+		# in quick succession). Not a failure: leave the setting alone and carry on as this copy is.
+		print("[boot] another copy is starting on the %s renderer just now: staying as I am" % want)
+		return false
 	if FileAccess.file_exists(TRIAL):
 		# the last start on that renderer never ran long enough to clear its marker: give it up
 		print("[boot] the %s renderer did not start last time: back to STANDARD" % want)

@@ -11,7 +11,7 @@
   "movement_source": "measured (fast template, 2026-10-28): walk 4.0 cm/f x8 then run 8.64; stop -0.617 cm/f^2; jump v0 29 (+20 cm first-frame hop), g 1.2 (apex 3.56 m, 48 f) -> 298 mm/tick, 12 mm/tick^2 here; horizontal speed fixed at takeoff (run-jump 7.8 = 0.903 x run, standing directional 9.0); no air control",
   "can_lift_heavy": false,
   "hp": 1000,
-  "defense_q12": 3800,
+  "defense_q12": 3634,
   "balance_note": "air_k startup 2 -> 4 (2026-10-31 balance pass, so ground anti-airs work; departs from the measured fast-set air kick); quick-set buff (2026-10-31): defense_q12 4400 -> 4000, sp2 damage 66 -> 70, run_speed 86 -> 89; 2026-11-04 balance pass (tests/balance_test.gd 1v1 + FFA): defense_q12 4000 -> 4050, run_speed 89 -> 87, jump_vel 285 -> 262, sp1 damage 55 -> 58; throw damage 48 -> 65 (2026-10-31 items/economy pass: grabs pay off more, heavy Bursts a touch lighter); 2026-11-26 merge of the PC line: defense_q12 4050 (main's pass) -> 3800 (the tougher of main's value and the PC's 2026-11-26 small buff)",
   "defense_source": "measured 2026-10-29: the fast template takes x1.078 of the move table damage (23 -> 24.8, 28 -> 30.1, the same from both templates)",
   "run_speed": 87,

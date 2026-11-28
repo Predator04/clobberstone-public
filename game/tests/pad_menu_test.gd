@@ -92,6 +92,27 @@ func _run() -> void:
 				var back: Node = (f as Control).get_node_or_null((f as Control).focus_neighbor_top)
 				if back == tiles[i]: reached += 1
 		_check(reached == tiles.size(), "A on a fighter goes to that fighter's colour buttons, and up comes back: %d of %d" % [reached, tiles.size()])
+	print("4. the Versus select on a handheld: a tap on the screen, then Start on the pad")
+	LocalInput.test_pads = {0: ["Xbox 360 Controller for Windows", "030000005e0400008e02000000007801"]}
+	LocalInput.kb_seen = false
+	for q in 4: LocalInput.release(q)
+	menu.call("_close_overlay", null)   # (the EXTRAS page from part 3)
+	for k in 3: await process_frame
+	var tap := InputEventMouseButton.new()
+	tap.pressed = true
+	LocalInput.note_menu_event(tap)   # (a touch tap on VERSUS arrives as a mouse click)
+	menu.set("mode", "versus")
+	menu.call("_show_select")
+	for k in 4: await process_frame
+	_check(LocalInput.seat_pad[0] < 0, "(P1 starts without a pad)")
+	print("    (screen %s / %s, overlay %s, connected %s, claimed %d, p1_kb_active %s, takes pad %s)" % [menu.get("screen"), menu.get("SCR_SELECT"), menu.get("controls_layer"),
+		str(LocalInput.connected()), LocalInput.claimed_seat(0), menu.get("p1_kb_active"), menu.call("_p1_takes_pad")])
+	menu.call("_free_pad_press", 0, JOY_BUTTON_START, "start", Time.get_ticks_msec() - 500)
+	_check(LocalInput.seat_pad[0] == 0, "Start makes the pad P1's, not P2's (P1 pad %d, P2 pad %d)" % [LocalInput.seat_pad[0], LocalInput.seat_pad[1]])
+	_check(not String(menu.call("_select_hint")).contains("WASD"), "and the controls line names pad buttons, not keys")
+	LocalInput.kb_seen = true
+	_check(String(menu.call("_select_hint")).contains("P1:"), "(once a key has been pressed, the keyboard line is back)")
+	LocalInput.test_pads = {}
 	for ext in ["", ".bak", ".tmp"]:
 		if FileAccess.file_exists(GameConfig.SETTINGS + ext): DirAccess.remove_absolute(ProjectSettings.globalize_path(GameConfig.SETTINGS + ext))
 	print("PAD MENU TEST: ", "ALL PASS" if fails == 0 else "%d FAILED" % fails)

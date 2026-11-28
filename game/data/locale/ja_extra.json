@@ -131,5 +131,14 @@
  "Holds %d frames a second at these settings.": "この設定で毎秒 %d フレームを保てます。",
  "Falls short of %d frames a second: try a lower preset, RENDER SCALE, RENDERER: LIGHT or a lower FRAME RATE.": "毎秒 %d フレームに届きません。低いプリセット、レンダースケール、「レンダラー：ライト」、または低いフレームレートを試してください。",
  "Press any button to go back": "いずれかのボタンで戻る",
- "The graphics card's memory is full: other programs are holding it (a local AI tool, another game). Close them and run this again: the game is drawing many times slower than it can.": "グラフィックカードのメモリがいっぱいです。ほかのプログラム（ローカルAIツールや別のゲーム）が使っています。それらを閉じてもう一度実行してください。今は本来より何倍も遅く描画しています。"
+ "The graphics card's memory is full: other programs are holding it (a local AI tool, another game). Close them and run this again: the game is drawing many times slower than it can.": "グラフィックカードのメモリがいっぱいです。ほかのプログラム（ローカルAIツールや別のゲーム）が使っています。それらを閉じてもう一度実行してください。今は本来より何倍も遅く描画しています。",
+ "Stick / D-pad: choose   ·   A: pick": "スティック / 十字キー：選ぶ   ·   A：決定",
+ "Costume: Y": "コスチューム：Y",
+ "Back: B": "戻る：B",
+ "TRAINING   Dummy: %s   |   %s   |   Best: %d   (Start: options)": "トレーニング   ダミー：%s   |   %s   |   ベスト：%d   （Start：オプション）",
+ "● REC %.1f / %d s  (pause menu: stop)": "● 録画 %.1f / %d 秒  （ポーズメニュー：停止）",
+ "▶ PLAYBACK %.1f s  (pause menu: stop)": "▶ 再生 %.1f 秒  （ポーズメニュー：停止）",
+ "You are driving the dummy (pause menu: back)": "ダミーを操作中（ポーズメニュー：戻る）",
+ "Pause menu: drive the dummy, record, play, reset, hide this": "ポーズメニュー：ダミー操作・録画・再生・リセット・この表示を隠す",
+ "Keyboard shortcuts: F2 info, F4 record, F6 playback, F7 / F8 reset": "キーボードのショートカット：F2 情報、F4 録画、F6 再生、F7 / F8 リセット"
 }

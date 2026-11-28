@@ -11,7 +11,7 @@
   "movement_source": "measured (heavy template, 2026-10-29): walk 4.0 cm/f x8 then run 7.92; stop -0.566 cm/f^2 (slide 75 cm); jump +18 cm first-frame hop then 25.8, g 1.2 (apex 3.08 m, 45 f) -> 278 mm/tick, 12 mm/tick^2 here (sim apex 3.08 m, 45 ticks); horizontal speed fixed at takeoff (run-jump 6.6 = 0.833 x run, standing directional 7.5); no air control, no double jump",
   "can_lift_heavy": true,
   "hp": 1000,
-  "defense_q12": 3600,
+  "defense_q12": 3686,
   "balance_note": "air_k 75 dmg / 24 active -> 52 / 15 and startup 2 -> 4 (2026-10-31 CPU round-robin balance pass; departs from the measured heavy-set air kick); 2026-11-04 balance pass (tests/balance_test.gd 1v1 + FFA): defense_q12 3437 -> 3600, jump_vel 278 -> 298; fusion1 280 -> 260; fusion2 360 -> 340 (2026-10-31 items/economy pass: grabs pay off more, heavy Bursts a touch lighter)",
   "defense_source": "measured 2026-10-29: the heavy template takes x0.839 of the move table damage (23 -> 19.3, 28 -> 23.5)",
   "run_speed": 79,

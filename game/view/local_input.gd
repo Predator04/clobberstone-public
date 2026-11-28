@@ -339,6 +339,11 @@ static func twin_seat(dev: int, btn: int, ms: int) -> int:
 static func note_menu_event(e: InputEvent) -> void:
 	if e is InputEventJoypadButton and e.pressed: last_menu_pad = e.device
 	elif (e is InputEventKey and e.pressed) or (e is InputEventMouseButton and e.pressed): last_menu_pad = -1
+	if e is InputEventKey and e.pressed: kb_seen = true
+
+## A key has been pressed in this session (a handheld's touch screen sends mouse clicks, never keys: until a key is
+## pressed, nobody is playing P1 on the keyboard, so a pad's Start on the select screen makes that pad P1's).
+static var kb_seen := false
 
 # ---------------------------------------------------------------- button names
 enum { FAM_XBOX, FAM_PS, FAM_NINTENDO }
