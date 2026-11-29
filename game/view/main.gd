@@ -64,6 +64,24 @@ var t := 0.0
 var net: Node = null          # NetSession when playing online
 var demo := false
 var shot_frames: Array = []   # --shot=<dir> --shot-at=120,300,... capture frames for review
+var rail_lever_at: Array = []  # --rail-lever-at=F,... (or --lever-at=): (--demo screenshots) the stage's lever (object 0: Rail Runner's, Hollowmoor Manor's) is thrown at those frames
+var cellar_at: Array = []      # --manor-cellar-at=F,...: (--demo screenshots) P2 is dropped into Hollowmoor Manor's open cellar at those frames
+var zip_at: Array = []         # --canopy-zip-at=F,...: (--demo screenshots) P2 is put on Canopy Village's zip line near its top at those frames
+var snap_at: Array = []        # --canopy-snap-at=F,...: (--demo screenshots) P2 is put on Canopy Village's south bridge and it snaps
+var scrap_crane_at: Array = [] # --scrap-crane-at=F,...: (--demo screenshots) P1 takes Scrapjaw Yard's crane (as if they hit the booth)
+var scrap_grab_at: Array = []  # --scrap-grab-at=F,...: (--demo screenshots) P2 stands still in the yard's middle and the magnet grabs them a tick later (P1 at the controls)
+var scrap_belt_at: Array = []  # --scrap-belt-at=F,...: (--demo screenshots) P2 is put standing on Scrapjaw Yard's conveyor
+var aqua_burst_at: Array = []  # --aqua-burst-at=F,...: (--demo screenshots) Tidewater Aquarium's far tank bursts (P1's), P2 beside it
+var aqua_geyser_at: Array = [] # --aqua-geyser-at=F,...: (--demo screenshots) P2 on the west geyser 3 ticks before it spouts
+var aqua_clam_at: Array = []   # --aqua-clam-at=F,...: (--demo screenshots) the clam open (its pearl lit), P2 in its mouth
+var aqua_snap_at: Array = []   # --aqua-snap-at=F,...: (--demo screenshots) P2 in the clam's mouth 3 ticks before it snaps
+## (--demo screenshots of the old stages' upgrade) --upg-<what>-at=F,...: "roof" P2 onto the galleon's cabin roof and P1
+## throws the helm; "island" straight to Castaway Island; "dig" P1 digs the X; "net" P2 into the cargo net's path and P1
+## swings the winch; "zip" P2 onto the dock's zip line near its top; (2026-11-28) "ladle" P2 in the Foundry's channel and
+## P1 pulls the ladle's lever; "bell" P2 near the Square's bell, P3 on the plinth, P1 rings it; "cart" P2 on the Depot's
+## track and P1 sends the cart; "idol" P2 in the Ruins' lane and P1 hits the idol; "cannon" P2 out on Frostpeak's ice
+## and P1 takes the snowball cannon; "bumper" P2 and P3 run into the Arcade's bumpers.
+var upg_at := {}
 var shot_dir := ""
 var stage_time_skip := 0
 var gear_test := 0
@@ -105,7 +123,9 @@ const REMIX_MUTATORS := {2: Sim.MUT_TURBO, 4: Sim.MUT_LOW_GRAVITY, 6: Sim.MUT_BO
 var arcade_coop := false
 const COOP_FOE_BONUS := 0.05   # the free-for-all CPUs are this much sharper against two people
 var boss_only := false         # Boss Rush: the Colossus, then straight to the Idol
-const ROUTE_CHOICES := [[4, "Stormbreak Galleon", "Big waves sweep the deck; then the ship breaks up on an island"], [3, "Rivetworks Depot", "Conveyor belts and a crane dropping crates"], [5, "Sunscorch Ruins", "A rolling boulder down the avenues, and spike traps"], [6, "Frostpeak Observatory", "Sheet ice underfoot and falling icicles"], [7, "Clawtrap Arcade", "Rising and sinking blocks, and a giant claw sweeping the floor"]]
+const ROUTE_CHOICES := [[4, "Stormbreak Galleon", "Big waves sweep the deck; then the ship breaks up on an island"], [3, "Rivetworks Depot", "Conveyor belts and a crane dropping crates"], [5, "Sunscorch Ruins", "A rolling boulder down the avenues, and spike traps"], [6, "Frostpeak Observatory", "Sheet ice underfoot and falling icicles"], [7, "Clawtrap Arcade", "Rising and sinking blocks, and a giant claw sweeping the floor"], [8, "Rail Runner", "A speeding train: low bridges sweep the roofs, and a lever switches the track"], [9, "Hollowmoor Manor", "A haunted hall: falling chandeliers, trapdoors to the cellar, and revolving bookcases"], [10, "Canopy Village", "Treetop decks: rope bridges that snap, a zip line, mushrooms, and falling coconuts"], [11, "Scrapjaw Yard", "A junkyard: a magnet crane you can take over, a crusher, and a conveyor belt"], [12, "Tidewater Aquarium", "An undersea hall: a flood valve, bursting fish tanks, geysers, a snapping clam"]]
+const ROUTE_COLS := 5   # route cards a row (ten: two rows of five)
+const ROUTE_CARD := Vector2(344, 330)   # (five a row: 5 x 344 + 4 x 30 = 1840 of the 1920; tall enough for three lines of description)
 var choosing_route := false
 var route_layer: CanvasLayer = null
 var route_pick := 0
@@ -203,6 +223,7 @@ var prev_move := PackedInt32Array([-1, -1, -1, -1])
 var seen_bullets := {}
 var last_round_call := -1
 var voice_once := {}      # once-per-round voice cues, keyed "round:what"
+var aqua_seen := {}       # Tidewater Aquarium: each tank's hits left as last heard (a crack sound when it drops)
 var round_start := {}     # round_no -> first sim frame seen in that round
 var prev_alive := 0
 var prev_phase := -1
@@ -315,6 +336,33 @@ func _ready() -> void:
 		if a.begins_with("--shot="): shot_dir = a.substr(7)
 		if a.begins_with("--shot-at="):
 			for n in a.substr(10).split(","): shot_frames.append(int(n))
+		if a.begins_with("--rail-lever-at="):   # (screenshots: --demo only; the stage throws Rail Runner's lever at these frames)
+			for n in a.substr(16).split(","): rail_lever_at.append(int(n))
+		if a.begins_with("--lever-at="):   # (the same, any stage whose object 0 is a lever)
+			for n in a.substr(11).split(","): rail_lever_at.append(int(n))
+		if a.begins_with("--manor-cellar-at="):   # (screenshots: --demo only)
+			for n in a.substr(18).split(","): cellar_at.append(int(n))
+		if a.begins_with("--canopy-zip-at="):   # (screenshots: --demo only)
+			for n in a.substr(16).split(","): zip_at.append(int(n))
+		if a.begins_with("--canopy-snap-at="):   # (screenshots: --demo only)
+			for n in a.substr(17).split(","): snap_at.append(int(n))
+		if a.begins_with("--scrap-crane-at="):   # (screenshots: --demo only)
+			for n in a.substr(17).split(","): scrap_crane_at.append(int(n))
+		if a.begins_with("--scrap-grab-at="):   # (screenshots: --demo only)
+			for n in a.substr(16).split(","): scrap_grab_at.append(int(n))
+		if a.begins_with("--scrap-belt-at="):   # (screenshots: --demo only)
+			for n in a.substr(16).split(","): scrap_belt_at.append(int(n))
+		if a.begins_with("--aqua-burst-at="):   # (screenshots: --demo only)
+			for n in a.substr(16).split(","): aqua_burst_at.append(int(n))
+		if a.begins_with("--aqua-geyser-at="):   # (screenshots: --demo only)
+			for n in a.substr(17).split(","): aqua_geyser_at.append(int(n))
+		if a.begins_with("--aqua-clam-at="):   # (screenshots: --demo only)
+			for n in a.substr(15).split(","): aqua_clam_at.append(int(n))
+		if a.begins_with("--aqua-snap-at="):   # (screenshots: --demo only)
+			for n in a.substr(15).split(","): aqua_snap_at.append(int(n))
+		if a.begins_with("--upg-") and a.contains("-at="):   # (screenshots: --demo only)
+			var what := a.substr(6, a.find("-at=") - 6)
+			upg_at[what] = Array(a.substr(a.find("-at=") + 4).split(",")).map(func(n): return int(n))
 	show_hitboxes = "--hitboxes" in args
 	for a in args:
 		if a.begins_with("--stage-time="): stage_time_skip = int(a.substr(13))
@@ -522,7 +570,7 @@ func _new_round() -> void:
 	var m := Sim.new_match(chars, randi() if not demo else 4242, stage_choice)
 	sd_hp = -1
 	# (the lesson spawns its own items: no random ones dropping in to confuse its chest step)
-	Sim.set_rules(m, FIRST_MATCH_TIME if first_match else GameConfig.rules_time, 0 if tutorial != null else GameConfig.rules_items, 0 if tutorial != null else GameConfig.rules_hazards, 0 if first_match else GameConfig.rules_teams, GameConfig.rules_item_mask)
+	Sim.set_rules(m, FIRST_MATCH_TIME if first_match else GameConfig.rules_time, 0 if tutorial != null else GameConfig.rules_items, 0 if tutorial != null or first_match else GameConfig.rules_hazards, 0 if first_match else GameConfig.rules_teams, GameConfig.rules_item_mask)
 	Sim.set_extra_items(m, Progress.unlocked_item_mask() if tutorial == null and not first_match and not demo else 0)   # shop-only / mixed items the player owns join the pool
 	if training:
 		Sim.set_training(m)
@@ -858,7 +906,14 @@ func _vs_skip_check() -> void:
 
 func start_match(s: SimState) -> void:
 	state = s
-	if s.round_no == 0: _reset_match_tally()
+	if s.round_no == 0:
+		_reset_match_tally()
+		# a new match (a Rematch, the next Arcade stage or Survival fight, an Adventure node) starts at round 0
+		# again: its round calls, countdown and FIGHT! must sound again (they were remembered from the last match
+		# and stayed silent), and its deciding blow gets the slow motion again (only the first fight's did)
+		if not replaying:
+			voice_once.clear()
+			slowmo_round = -1
 	rp_round = -1
 	replaying = false
 	var want_idol := Boss.is_idol(s)
@@ -1330,7 +1385,10 @@ func _arcade_fight_over(player_won: bool) -> bool:
 	if arcade_stage > FINAL_ARCADE:   # the last boss is beaten
 		arcade_stage = FINAL_ARCADE + 1
 		arcade_clear_at = t
-		sfx.announce("perfect" if arcade_continues == 0 else "comeback")
+		# (unless the round's own result call just said the same word: a full-life win with no continues used made
+		# "perfect" twice, a low-life win after continues "comeback" twice)
+		var said: String = "perfect" if arcade_continues == 0 else "comeback"
+		if _result_call != said: sfx.announce(said, false)
 		return false
 	# next stage: a fresh match with a new line-up and tougher CPUs (the last one: you and a CPU
 	# ally against the boss)
@@ -1755,8 +1813,8 @@ func _open_route_choice() -> void:
 	var title := UiTheme.title("CHOOSE YOUR ROUTE", 64)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
-	var row := GridContainer.new()   # three doors a row
-	row.columns = 3
+	var row := GridContainer.new()   # ROUTE_COLS doors a row
+	row.columns = ROUTE_COLS
 	row.add_theme_constant_override("h_separation", 30)
 	row.add_theme_constant_override("v_separation", 30)
 	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -1765,29 +1823,29 @@ func _open_route_choice() -> void:
 	for k in ROUTE_CHOICES.size():
 		var b := Button.new()
 		b.text = ""
-		b.custom_minimum_size = Vector2(440, 330)
+		b.custom_minimum_size = ROUTE_CARD
 		UiTheme.unskew(b)
 		var img := TextureRect.new()
 		img.set_anchors_preset(Control.PRESET_FULL_RECT)
-		img.offset_left = 10; img.offset_top = 10; img.offset_right = -10; img.offset_bottom = -118
+		img.offset_left = 10; img.offset_top = 10; img.offset_right = -10; img.offset_bottom = -134
 		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		img.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var tp := UiTheme.stage_card(ROUTE_CHOICES[k][0])
 		if tp != "": img.texture = load(tp)
 		b.add_child(img)
-		var nl := UiTheme.title(tr(String(ROUTE_CHOICES[k][1])).to_upper(), 26, UiTheme.INK)
+		var nl := UiTheme.title(tr(String(ROUTE_CHOICES[k][1])).to_upper(), 24, UiTheme.INK)
 		nl.add_theme_constant_override("outline_size", 0)
 		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-		nl.offset_top = -112; nl.offset_bottom = -78
+		nl.offset_top = -130; nl.offset_bottom = -98
 		nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(nl)
-		var dl := UiTheme.body(ROUTE_CHOICES[k][2], 19, true)
+		var dl := UiTheme.body(ROUTE_CHOICES[k][2], 17, true)
 		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		dl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-		dl.offset_left = 16; dl.offset_right = -16; dl.offset_top = -76; dl.offset_bottom = -12
+		dl.offset_left = 16; dl.offset_right = -16; dl.offset_top = -96; dl.offset_bottom = -8
 		dl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(dl)
 		b.focus_mode = Control.FOCUS_NONE   # (_route_input moves the pick; GUI focus moving too would double-step)
@@ -1828,8 +1886,8 @@ func _route_input(e: InputEvent) -> void:
 		match e.physical_keycode:
 			KEY_A, KEY_LEFT: step = -1
 			KEY_D, KEY_RIGHT: step = 1
-			KEY_W, KEY_UP: step = -3
-			KEY_S, KEY_DOWN: step = 3
+			KEY_W, KEY_UP: step = -ROUTE_COLS
+			KEY_S, KEY_DOWN: step = ROUTE_COLS
 			KEY_J, KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_KP_0, KEY_KP_1: go = true
 		if e.physical_keycode in [LocalInput.kb[0][4], LocalInput.kb[0][6], LocalInput.kb[1][4], LocalInput.kb[1][6]]: go = true
 		if e.physical_keycode in [LocalInput.kb[0][2], LocalInput.kb[1][2]]: step = -1
@@ -1838,8 +1896,8 @@ func _route_input(e: InputEvent) -> void:
 		match e.button_index:
 			JOY_BUTTON_DPAD_LEFT: step = -1
 			JOY_BUTTON_DPAD_RIGHT: step = 1
-			JOY_BUTTON_DPAD_UP: step = -3
-			JOY_BUTTON_DPAD_DOWN: step = 3
+			JOY_BUTTON_DPAD_UP: step = -ROUTE_COLS
+			JOY_BUTTON_DPAD_DOWN: step = ROUTE_COLS
 			JOY_BUTTON_A, JOY_BUTTON_X, JOY_BUTTON_START: go = true
 	# the stick: one card per flick; it has to come back under 0.3 before it moves the pick again
 	if e is InputEventJoypadMotion and (e.axis == JOY_AXIS_LEFT_X or e.axis == JOY_AXIS_LEFT_Y):
@@ -1848,7 +1906,7 @@ func _route_input(e: InputEvent) -> void:
 		if absf(v) < 0.3: route_stick_latch[ax] = false
 		elif absf(v) > 0.6 and not route_stick_latch.get(ax, false):
 			route_stick_latch[ax] = true
-			step = signi(int(signf(v))) * (1 if ax == JOY_AXIS_LEFT_X else 3)
+			step = signi(int(signf(v))) * (1 if ax == JOY_AXIS_LEFT_X else ROUTE_COLS)
 	if step != 0:
 		if route_pick + step >= 0 and route_pick + step < ROUTE_CHOICES.size(): route_pick += step
 		_refresh_route()
@@ -2258,6 +2316,17 @@ func match_point(s: SimState) -> bool:
 	if not _match_mode(s): return false
 	return s.wins[s.winner] + 1 >= match_wins()
 
+## The round that decides a match goes into RECORDS here: the fight holds on its last frame for the after-match
+## menu (match_point), so the round never ends the usual way and on_tick's round-end record never sees it. Before
+## 2026-11-27 that left a QUICK FIGHT (one round) out of RECORDS altogether, so "New here? Start here!" and the
+## first-fight controls card came back on every launch, and every Versus match was one round short.
+## (Called once per decided match: where match_menu_at is first set. A rematch is a new match and records again.)
+func _record_deciding_round() -> void:
+	if state == null: return
+	if demo or training or replaying or slots[0]["kind"] != "human" or Boss.active(state) or Mobs.active(state): return
+	var won: bool = state.winner == 0 or Sim._ally(state, 0, state.winner)
+	GameConfig.record_fight(FighterDB.defs[slots[0]["char"]]["id"], won, state.stat_dmg[0], state.stat_kos[0])
+
 ## Rounds to win a match: MATCH_WINS, or one for a QUICK FIGHT.
 func match_wins() -> int:
 	return 1 if quick_fight else MATCH_WINS
@@ -2280,6 +2349,7 @@ func _update_match_menu() -> void:
 		match_menu_at = t
 		_guard_confirm()
 		_book_session(state)   # (once per decided match: the session scoreboard)
+		_record_deciding_round()
 	if match_buttons.is_empty() or not is_instance_valid(match_buttons[0]):
 		var choices: Array = _first_match_choices() if first_match else (_quick_choices() if quick_fight else _match_choices())
 		var labels: Array = []
@@ -2332,7 +2402,7 @@ func _match_choices() -> Array:
 ## After a QUICK FIGHT: the same again in one press (same fighters, stage and rules), a fresh one (new stage and
 ## CPUs), or the Versus fighter select with this line-up.
 func _quick_choices() -> Array:
-	return [["REMATCH", _rematch], ["NEW QUICK FIGHT", _new_quick_fight], ["CHANGE FIGHTERS", _back_to_menu.bind("select")],
+	return [["REMATCH", _rematch], ["NEW QUICK FIGHT", _new_quick_fight], ["CHANGE FIGHTER", _back_to_menu.bind("quick")],
 		["MAIN MENU", _leave_to_title]]
 
 ## The first QUICK FIGHT's controls card (--first-hint): top left, under the timer row, for HINT_SECONDS once the
@@ -2632,6 +2702,7 @@ func _tick_frame() -> void:
 	if net != null:
 		return  # NetSession drives ticks and calls on_tick()
 	if state == null or choosing_route or ending_layer != null or survival_over_at >= 0.0 or continue_layer != null or game_over_at >= 0.0: return
+	if arcade_clear_at >= 0.0: return   # (ARCADE CLEAR! until the ending: a new Sun Idol fight used to run under it for six seconds)
 	if adv_map != null and adv_map.visible: return   # the Adventure's map is up between fights
 	if survival and state.round_over == Sim.ROUND_END_HOLD and not replaying and rp_live == null:
 		var w := state.winner
@@ -2679,11 +2750,87 @@ func _tick_frame() -> void:
 	var fight_ticks: int = state.fight_timer
 	var sd_before: bool = Sim.is_sudden_death(state)
 	var p2_won_before: int = state.wins[1]   # co-op Arcade: P2's share (their win counts as the players', their hits score)
-	var p2_dmg_before: int = state.stat_dmg[1] if (arcade_coop or adv_coop) and slots[1]["kind"] == "human" else 0
-	var p2_kos_before: int = state.stat_kos[1] if (arcade_coop or adv_coop) and slots[1]["kind"] == "human" else 0
+	# (P2 joined during this round's results: the round was the CPU's in that seat. Its win, damage and KOs are not
+	# the players': a lost Arcade fight used to become a won one when someone pressed Start on the results)
+	var p2_counts: bool = (arcade_coop or adv_coop) and slots[1]["kind"] == "human" and p2_joined_round != state.round_no
+	var p2_dmg_before: int = state.stat_dmg[1] if p2_counts else 0
+	var p2_kos_before: int = state.stat_kos[1] if p2_counts else 0
 	var p2_hp_before: int = state.fighters[1][D.F_HP] if state.fighters.size() > 1 else 0
 	if rp_dir != null: rp_dir.record(state, inputs)   # whole-match replay + the instant replay's ring of states
 	if lab != null: lab.pre_step(state)
+	if demo and rail_lever_at.has(state.frame): Sim.toggle_switch(state, Stage.RAIL_LEVER, -1)   # (Stage.MANOR_LEVER too: both object 0)
+	if demo and cellar_at.has(state.frame) and Stage.trap_state(state) == 1 and state.fighters.size() > 1:
+		var cf: PackedInt32Array = state.fighters[1]
+		cf[D.F_X] = 300; cf[D.F_Y] = 0; cf[D.F_Z] = -200; cf[D.F_VX] = 0; cf[D.F_VY] = 0; cf[D.F_VZ] = 0
+		cf[D.F_GROUNDED] = 1
+		Sim._set_state(cf, D.S_IDLE)
+	if demo and state.stage_phase == Stage.PH_CANOPY and state.fighters.size() > 1 and (zip_at.has(state.frame) or snap_at.has(state.frame)):
+		var zf: PackedInt32Array = state.fighters[1]
+		var zdef: Dictionary = FighterDB.defs[zf[D.F_CHAR]]
+		zf[D.F_VX] = 0; zf[D.F_VY] = 0; zf[D.F_VZ] = 0
+		zf[D.F_GRAB] = -1; zf[D.F_HITSTOP] = 0; zf[D.F_HITSTUN] = 0
+		if zip_at.has(state.frame):   # onto the line near the post
+			var ze: Dictionary = Stage.LAYOUTS[Stage.PH_CANOPY]["objs"][Stage.CANOPY_ZIP]
+			var zq := Sim.zip_point(ze, Sim.obj_field(state, Stage.CANOPY_ZIP, D.O_A), 900)
+			zf[D.F_X] = zq[0]; zf[D.F_Y] = zq[1] - int(zdef["hurt_height"]) - 300; zf[D.F_Z] = zq[2]
+			zf[D.F_GROUNDED] = 0; zf[D.F_POLECD] = 0
+			if zf[D.F_ITEM] >= 0: Sim._drop_item(state, 1, zf)
+			Sim._set_state(zf, D.S_AIR)
+			zf[D.F_BUFFER] |= D.IN_ACTION
+			Sim._try_zip(state, 1, zf, zdef)
+		else:   # onto the south bridge, which snaps under them
+			zf[D.F_X] = 300; zf[D.F_Y] = Stage.DECK_Y; zf[D.F_Z] = -5450
+			zf[D.F_GROUNDED] = 1
+			Sim._set_state(zf, D.S_IDLE)
+			Sim.hurt_obj(state, Stage.CANOPY_BRIDGES[1], 99, -1)
+	if demo and state.stage_phase == Stage.PH_SCRAP and state.fighters.size() > 1:
+		if scrap_crane_at.has(state.frame):   # P1 at the controls (the booth "hit")
+			var sb := Stage.SCRAP_BOOTH * D.O_SIZE
+			state.objs[sb + D.O_OWNER] = 0
+			state.objs[sb + D.O_LAST] = state.frame
+			state.objs[sb + D.O_TIMER] = 900
+		if scrap_grab_at.has(state.frame) or scrap_belt_at.has(state.frame):
+			var gf: PackedInt32Array = state.fighters[1]
+			gf[D.F_VX] = 0; gf[D.F_VY] = 0; gf[D.F_VZ] = 0
+			gf[D.F_GRAB] = -1; gf[D.F_HITSTOP] = 0; gf[D.F_HITSTUN] = 0; gf[D.F_INVULN] = 0
+			gf[D.F_GROUNDED] = 1; gf[D.F_Y] = 0
+			Sim._set_state(gf, D.S_IDLE)
+			if scrap_belt_at.has(state.frame):   # on the conveyor, halfway along
+				gf[D.F_X] = 1200; gf[D.F_Z] = 200
+			else:   # under the magnet, which has just finished crackling (P1 at the controls)
+				gf[D.F_X] = -800; gf[D.F_Z] = 3200
+				var sb2 := Stage.SCRAP_BOOTH * D.O_SIZE
+				state.objs[sb2 + D.O_OWNER] = 0
+				state.objs[sb2 + D.O_LAST] = state.frame
+				state.objs[sb2 + D.O_TIMER] = 900
+				var mb := Stage.SCRAP_MAGNET * D.O_SIZE
+				state.objs[mb + D.O_HP] = -800; state.objs[mb + D.O_A] = 3200
+				state.objs[mb + D.O_STATE] = Stage.CR_CHARGE
+				state.objs[mb + D.O_TIMER] = Stage.MAG_CHARGE - 1
+				state.objs[mb + D.O_OWNER] = 1
+	if demo and state.stage_phase == Stage.PH_AQUA and state.fighters.size() > 1:
+		var place := []   # where P2 goes this frame (screenshots)
+		if aqua_burst_at.has(state.frame):   # the far tank bursts (from P1) with P2 beside it
+			place = [3600, 0, 3800]
+			Sim.hurt_obj(state, Stage.AQUA_TANKS[2], 99, 0)
+		if aqua_geyser_at.has(state.frame):   # P2 on the west geyser, 3 ticks before it spouts
+			var ge: Dictionary = Stage.LAYOUTS[Stage.PH_AQUA]["objs"][Stage.AQUA_GEYSERS[0]]
+			var gb: Array = ge["box"]
+			place = [(gb[0] + gb[1]) / 2, 0, (gb[2] + gb[3]) / 2]
+			state.stage_timer = state.stage_timer - state.stage_timer % int(ge["cycle"]) + int(ge["from"]) - 3
+		if aqua_clam_at.has(state.frame) or aqua_snap_at.has(state.frame):   # P2 in the clam's mouth: open (or about to snap)
+			place = [200, Stage.CLAM_LIP, 300]
+			var ct := Stage.clam_t(state, Stage.AQUA_CLAM)
+			var want := Stage.CLAM_OPENED_AT + 30 if aqua_clam_at.has(state.frame) else Stage.CLAM_SNAP_AT - 3
+			state.stage_timer += want - ct
+		if not place.is_empty():
+			var af: PackedInt32Array = state.fighters[1]
+			af[D.F_VX] = 0; af[D.F_VY] = 0; af[D.F_VZ] = 0
+			af[D.F_GRAB] = -1; af[D.F_HITSTOP] = 0; af[D.F_HITSTUN] = 0; af[D.F_INVULN] = 0; af[D.F_POLE] = -1
+			af[D.F_GROUNDED] = 1
+			af[D.F_X] = place[0]; af[D.F_Y] = place[1]; af[D.F_Z] = place[2]
+			Sim._set_state(af, D.S_IDLE)
+	if demo and not upg_at.is_empty(): _upg_demo()
 	Sim.step(state, inputs)
 	if lab != null: _lab_after_step()
 	# Sudden Death just began (Sim._update_fight_clock drops everyone standing to 1): remember P1's life before it
@@ -2717,7 +2864,8 @@ func _tick_frame() -> void:
 				return
 			_adv_fight_over(state.wins[0] > won_before or hp_before > 0, hp_carry, kos_before, dmg_before, fight_ticks)   # (still standing at a sudden-death draw: you outlasted them)
 			return
-		if arcade_stage > 0 and _arcade_fight_over(state.wins[0] > won_before or (arcade_coop and slots[1]["kind"] == "human" and state.wins[1] > p2_won_before)): return
+		if arcade_stage > 0 and _arcade_fight_over(state.wins[0] > won_before or (p2_counts and state.wins[1] > p2_won_before)): return
+		if arcade_stage > FINAL_ARCADE: return   # (the last boss beaten: hold the last frame under ARCADE CLEAR!, not the fresh boss round the sim already set up)
 		if survival:
 			survival_wins += 1
 			if not daily.is_empty() and survival_wins >= Progress.DAILY_FIGHTS:   # the Daily Brawl's last fight won
@@ -2900,13 +3048,13 @@ func _spawn_fx(s: SimState) -> void:
 		elif it[D.I_KIND] == Sim.IK_BULLET and it[D.I_TIMER] >= 38:
 			var bkey := "%d:%d" % [i, s.frame - (40 - it[D.I_TIMER])]
 			if not seen_bullets.has(bkey):
-				seen_bullets[bkey] = true
+				seen_bullets[bkey] = s.frame
 				sfx.play("gunshot", -2.0)
 		elif it[D.I_KIND] == Sim.IK_BOMB and it[D.I_USES] == 2 and it[D.I_STATE] == D.IS_FLYING:
 			if s.frame % 2 == 0:
 				fx.burst(FighterView.sim_to_world(it[D.I_X], it[D.I_Y] + 500, it[D.I_Z]), Color(1.0, 0.55, 0.15), 0.6)
 			if it[D.I_Y] > 8700 and not seen_rockets.has("m%d:%d" % [i, it[D.I_X]]):
-				seen_rockets["m%d:%d" % [i, it[D.I_X]]] = true
+				seen_rockets["m%d:%d" % [i, it[D.I_X]]] = s.frame
 				sfx.play("whoosh_big", -4.0, 0.2)
 		elif it[D.I_KIND] == Sim.IK_FIRE:
 			var fkey := "f%d:%d:%d" % [i, it[D.I_X], it[D.I_Z]]
@@ -2922,7 +3070,7 @@ func _spawn_fx(s: SimState) -> void:
 		elif it[D.I_KIND] == Sim.IK_ROCKET:
 			var rkey := "%d:%d" % [i, s.frame - (Sim.ROCKET_LIFE - it[D.I_TIMER])]
 			if not seen_rockets.has(rkey):
-				seen_rockets[rkey] = true
+				seen_rockets[rkey] = s.frame
 				if it[D.I_USES] == Sim.CANNON_SHOT:
 					sfx.play("cannon", 2.0, 0.05)
 					var muzzle := FighterView.sim_to_world(it[D.I_X], it[D.I_Y], it[D.I_Z])
@@ -2973,9 +3121,12 @@ func _spawn_fx(s: SimState) -> void:
 			fx.burst(FighterView.sim_to_world(it[D.I_X], it[D.I_Y] + 500, it[D.I_Z]), Color(0.6, 0.48, 0.36), 0.6)
 		prev_item_kind[i] = kind_now
 		prev_item_hp[i] = it[D.I_HP]
-	if seen_rockets.size() > 64: seen_rockets.clear()
-	if seen_boom.size() > 64: seen_boom.clear()
-	if seen_bullets.size() > 64: seen_bullets.clear()
+	# (old entries go, never the ones still burning or flying: clearing them all made every live fire, explosion and
+	# rocket burst and sound again on the next frame; 2026-11-27)
+	for seen in [seen_rockets, seen_boom, seen_bullets]:
+		if seen.size() > 64:
+			for k in seen.keys():
+				if s.frame - int(seen[k]) > 900 or s.frame < int(seen[k]): seen.erase(k)
 
 # ---------------------------------------------------------------- voices
 func _who(f: PackedInt32Array) -> String:
@@ -2993,11 +3144,333 @@ func _round_card(s: SimState) -> bool:
 	if Sim.counting_down(s): return s.start_t < 30
 	return s.countdown == 0 or s.training != 0 if s.fight_timer < 36 else false
 
+## Rail Runner: the whistle for a low bridge and the girder thundering over; the lever's clunk (and the points
+## clattering as the train changes line); the viaduct's rails clattering before each jolt; the steam valves' hiss;
+## the plank walkway snapping.
+func _rail_sounds(s: SimState) -> void:
+	var lb := Stage.lowbridge_state(s)
+	var cyc := s.stage_timer / Stage.LOWB_EVERY
+	if lb == 1 and _once(s, "whistle%d" % cyc): sfx.play("whistle", 0.0, 0.0)
+	if lb == 2 and _once(s, "girder%d" % cyc):
+		sfx.play("whoosh_heavy", 3.0, 0.0)
+		sfx.play("clank", 0.0, 0.05)
+	var lv := Sim.obj_last(s, Stage.RAIL_LEVER)
+	if lv >= 0 and s.frame - lv < 30 and _once(s, "lever%d" % lv):
+		sfx.play("clank", -2.0, 0.1)
+		sfx.play("grind", -10.0, 0.1)
+	var rs := Stage.rattle_state(s)
+	var beat := Stage.lever_ago(s) / Stage.RATTLE_EVERY
+	if rs == 1 and _once(s, "rattle%d_%d" % [lv, beat]): sfx.play("clank", -8.0, 0.15)
+	if rs == 2 and _once(s, "jolt%d_%d" % [lv, beat]): sfx.play("crunch", -6.0, 0.1)
+	var objs: Array = Stage.layout(s).get("objs", [])
+	for i in objs.size():
+		var e: Dictionary = objs[i]
+		if int(e["kind"]) == D.OBJ_PAD and Sim.pad_active(s, e) and _once(s, "valve%d_%d" % [i, (s.stage_timer + int(e.get("offset", 0))) / int(e.get("cycle", 360))]):
+			sfx.play("steam", -2.0, 0.08)
+	var pl := Sim.obj_last(s, Stage.RAIL_PLANK)
+	if pl >= 0 and Sim.obj_state(s, Stage.RAIL_PLANK) == 1 and s.frame - pl < 30 and _once(s, "plank%d" % pl):
+		sfx.play("crate_break", 0.0, 0.05)
+		var pp: Array = Stage.layout(s)["plats"][2]
+		if fx != null: fx.burst(FighterView.sim_to_world((pp[0] + pp[1]) / 2, pp[4], (pp[2] + pp[3]) / 2), Color(0.7, 0.5, 0.3), 1.6)
+
+## Hollowmoor Manor: a chandelier's chain creaking, snapping, the crash (and its dust), the winch; the gargoyle lever's
+## clunk and the trapdoors banging open and shut; the cellar springs; the bookcases grinding round (dust either side).
+func _manor_sounds(s: SimState) -> void:
+	var cs := Stage.chand_state(s)
+	var cyc := s.stage_timer / Stage.CHAND_EVERY
+	if cs == 1 and _once(s, "creak%d" % cyc): sfx.play("chain_creak", -2.0, 0.05)
+	if cs == 2 and _once(s, "snap%d" % cyc):
+		sfx.play("chain_snap", 0.0, 0.05)
+		sfx.play("whoosh_heavy", -4.0, 0.1)
+	if cs == 3 and _once(s, "crash%d" % cyc):
+		sfx.play("chandelier_crash", 1.0, 0.04)
+		var sp: Array = Stage.CHAND_SPOTS[Stage.chand_which(s)]
+		if fx != null: fx.burst(FighterView.sim_to_world(sp[0], Stage.HALL_Y + 300, sp[1]), Color(0.75, 0.68, 0.6), 2.2)
+	if cs == 4 and _once(s, "winch%d" % cyc): sfx.play("grind", -12.0, 0.1)
+	var lv := Sim.obj_last(s, Stage.MANOR_LEVER)
+	if lv >= 0 and s.frame - lv < 30 and Sim.switch_on(s, Stage.MANOR_LEVER) and _once(s, "glever%d" % lv): sfx.play("clank", -2.0, 0.1)
+	var dl := Sim.obj_last(s, Stage.MANOR_DOORS)
+	var ts := Stage.trap_state(s)
+	if dl >= 0 and s.frame - dl < 20:
+		if ts == 2 and _once(s, "trapwarn%d" % dl): sfx.play("grind", -10.0, 0.15)
+		if ts == 1 and _once(s, "trapopen%d" % dl): sfx.play("trapdoor", 0.0, 0.05)
+		if ts == 0 and _once(s, "trapshut%d" % dl): sfx.play("trapdoor", -3.0, 0.1)
+	for i in [2, 3]:   # the cellar springs
+		var pl := Sim.obj_last(s, i)
+		if pl >= 0 and s.frame - pl < 10 and _once(s, "spring%d_%d" % [i, pl]): sfx.play("jump", 2.0, 0.15)
+	var bcyc := s.stage_timer / Stage.BOOK_EVERY
+	if Stage.book_state(s) == 2 and _once(s, "books%d" % bcyc): sfx.play("bookcase_spin", -2.0, 0.05)
+
+## Canopy Village: the branch rustling as the coconuts are about to come down, and their bonks on the deck (a burst of
+## husk and leaves); a rope bridge snapping (splinters) and creaking back into place; the zip line's whizz as someone
+## grabs on; the mushrooms' boing.
+func _canopy_sounds(s: SimState) -> void:
+	var cs := Stage.coco_state(s)
+	var cyc := s.stage_timer / Stage.COCO_EVERY
+	if cs == 1 and _once(s, "rustle%d" % cyc): sfx.play("branch_rustle", -1.0, 0.05)
+	if cs == 3 and _once(s, "bonk%d" % cyc):
+		sfx.play("coconut_bonk", 0.0, 0.05)
+		var sp: Array = Stage.coco_spot(s)
+		if fx != null: fx.burst(FighterView.sim_to_world(sp[0], int(sp[2]) + 300, sp[1]), Color(0.55, 0.42, 0.26), 2.0)
+	var plats: Array = Stage.LAYOUTS[Stage.PH_CANOPY]["plats"]
+	var objs: Array = Stage.LAYOUTS[Stage.PH_CANOPY]["objs"]
+	for i in Stage.CANOPY_BRIDGES:
+		var bl := Sim.obj_last(s, i)
+		if bl < 0 or s.frame - bl > 20: continue
+		if Sim.obj_state(s, i) == 1 and _once(s, "rope%d_%d" % [i, bl]):
+			sfx.play("rope_snap", 0.0, 0.08)
+			var pp: Array = plats[int(objs[i]["plat"])]
+			if fx != null: fx.burst(FighterView.sim_to_world((pp[0] + pp[1]) / 2, pp[4], (pp[2] + pp[3]) / 2), Color(0.72, 0.55, 0.32), 1.8)
+		elif Sim.obj_state(s, i) == 0 and _once(s, "mend%d_%d" % [i, bl]): sfx.play("grind", -14.0, 0.2)
+	var zl := Sim.obj_last(s, Stage.CANOPY_ZIP)
+	if zl >= 0 and s.frame - zl < 10 and _once(s, "zip%d" % zl): sfx.play("zip_whizz", -1.0, 0.08)
+	for i in Stage.CANOPY_MUSH + [Stage.CANOPY_MUSH_TOP]:
+		var ml := Sim.obj_last(s, i)
+		if ml >= 0 and s.frame - ml < 10 and _once(s, "boing%d_%d" % [i, ml]): sfx.play("mushroom_boing", 0.0, 0.12)
+
+## Scrapjaw Yard: the crusher's hiss through its warning and its slam on the bed (a burst of sparks and grit); the
+## control booth's beep when someone takes the crane; the magnet crackling as it switches on, a clang as it grabs
+## (sparks), a clank as it drops or misses; the conveyor's rumble now and then under the yard's ambience.
+func _scrap_sounds(s: SimState) -> void:
+	var cs := Stage.crush_state(s)
+	var cyc := s.stage_timer / Stage.CRUSH_EVERY
+	if cs == 1 and _once(s, "hiss%d" % cyc): sfx.play("crush_hiss", -2.0, 0.05)
+	if cs == 3 and _once(s, "slam%d" % cyc):
+		sfx.play("crush_slam", 0.0, 0.05)
+		if fx != null: fx.burst(FighterView.sim_to_world(7300, 400, 0), Color(1.0, 0.75, 0.3), 2.4)
+	var bl := Sim.obj_last(s, Stage.SCRAP_BOOTH)
+	if bl >= 0 and s.frame - bl < 10 and _once(s, "booth%d" % bl): sfx.play("booth_beep", -2.0, 0.0)
+	var ml := Sim.obj_last(s, Stage.SCRAP_MAGNET)
+	if ml >= 0 and s.frame - ml < 10:
+		var mode := Sim.obj_state(s, Stage.SCRAP_MAGNET)
+		var mxz: Array = Stage.crane_xz(s, Stage.SCRAP_MAGNET)
+		var at := FighterView.sim_to_world(mxz[0], Stage.crane_y(s, Stage.SCRAP_MAGNET), mxz[1])
+		if mode == Stage.CR_CHARGE and _once(s, "crackle%d" % ml): sfx.play("mag_crackle", -1.0, 0.05)
+		elif mode == Stage.CR_LIFT and _once(s, "clang%d" % ml):
+			sfx.play("mag_clang", 0.0, 0.08)
+			if fx != null: fx.burst(at, Color(1.0, 0.9, 0.4), 1.6)
+		elif (mode == Stage.CR_REST or mode == Stage.CR_MISS) and _once(s, "unclang%d" % ml): sfx.play("clank", -4.0, 0.1)
+	if s.hazards == 1 and s.stage_timer % 240 == 30 and _once(s, "belt%d" % (s.stage_timer / 240)): sfx.play("belt_rumble", -10.0, 0.05)
+
+## Tidewater Aquarium: the valve's squeak as it's turned, the pipes' gurgle and the rush of water coming in, the drain
+## gurgling as it goes; a crack of glass at each hit on a tank and a big splash (a burst of spray) when one bursts; each
+## geyser's whoosh as it spouts; the clam's snap (a chomp if it caught anyone).
+func _aqua_sounds(s: SimState) -> void:
+	var vl := Sim.obj_last(s, Stage.AQUA_VALVE)
+	if vl >= 0:
+		var a := s.frame - vl
+		if a < 10 and _once(s, "valve%d" % vl): sfx.play("valve_squeak", -2.0, 0.05)
+		if a >= Stage.FLOOD_GURGLE - 10 and a < Stage.FLOOD_GURGLE and _once(s, "rush%d" % vl): sfx.play("flood_rush", -1.0, 0.0)
+		if a >= Stage.FLOOD_DRAIN_AT and a < Stage.FLOOD_DRAIN_AT + 10 and _once(s, "drain%d" % vl): sfx.play("drain_gurgle", -3.0, 0.0)
+	for k in Stage.AQUA_TANKS.size():
+		var ti: int = Stage.AQUA_TANKS[k]
+		var hp := Sim.obj_field(s, ti, D.O_HP)
+		var key := "tankhp%d" % k
+		if Sim.obj_state(s, ti) == 0 and hp < int(aqua_seen.get(key, hp)): sfx.play("glass_crack", -3.0, 0.1)
+		aqua_seen[key] = hp
+		var tl := Sim.obj_last(s, ti)
+		if Sim.obj_state(s, ti) == 1 and tl >= 0 and s.frame - tl < 10 and _once(s, "burst%d_%d" % [k, tl]):
+			sfx.play("tank_burst", 0.0, 0.05)
+			var p: Array = Stage.layout(s)["plats"][Sim.obj_field(s, ti, D.O_A)]
+			if fx != null: fx.burst(FighterView.sim_to_world((p[0] + p[1]) / 2, 1200, (p[2] + p[3]) / 2), Color(0.55, 0.85, 1.0), 2.6)
+	var objs: Array = Stage.layout(s)["objs"]
+	for gi in Stage.AQUA_GEYSERS:
+		var gl := Sim.obj_last(s, gi)
+		var e: Dictionary = objs[gi]
+		if Stage.geyser_state(s, e) == 2 and _once(s, "spout%d_%d" % [gi, s.stage_timer / int(e["cycle"])]): sfx.play("geyser_whoosh", -3.0, 0.08)
+		if gl >= 0 and s.frame - gl < 2 and _once(s, "launch%d_%d" % [gi, gl]) and fx != null:
+			var bx: Array = e["box"]
+			fx.burst(FighterView.sim_to_world((bx[0] + bx[1]) / 2, 200, (bx[2] + bx[3]) / 2), Color(0.8, 0.95, 1.0), 1.6)
+	var cl := Sim.obj_last(s, Stage.AQUA_CLAM)
+	if cl >= 0 and s.frame - cl < 10 and _once(s, "clam%d" % cl):
+		sfx.play("clam_snap", 0.0 if Sim.obj_field(s, Stage.AQUA_CLAM, D.O_OWNER) > 0 else -4.0, 0.05)
+	if Stage.clam_t(s, Stage.AQUA_CLAM) == Stage.CLAM_GIVE_AT and s.hazards == 1 and _once(s, "give%d" % (s.stage_timer / Stage.CLAM_EVERY)):
+		sfx.play("pickup", -4.0, 0.0)
+
+## Stormbreak Galleon: the wheel's creak as the helm is thrown (with a groan of the timbers), a splash over the low rail
+## as she heels, the boom's swish as it swings across. Castaway Island: the dig (a burst of sand) and a pickup blip.
+func _galleon_sounds(s: SimState) -> void:
+	var hl := Stage.helm_ago(s)
+	if hl >= 0:
+		var thrown := s.frame - hl
+		if hl < 10 and _once(s, "helm%d" % thrown): sfx.play("wheel_creak", 0.0, 0.05)
+		var u := Stage.heel_t(s)
+		if u >= 0 and u < 10 and _once(s, "heel%d" % thrown): sfx.play("wave", -4.0, 0.1)
+		if u >= Stage.BOOM_FROM and u < Stage.BOOM_FROM + 10 and _once(s, "boom%d" % thrown): sfx.play("boom_swish", 1.0, 0.05)
+	var dg := Stage.dig_ago(s)
+	if dg >= 0 and dg < 10 and _once(s, "dig%d" % (s.frame - dg)):
+		sfx.play("dig", 0.0, 0.05)
+		sfx.play("pickup", -6.0, 0.0)
+		var xp: Array = Stage.layout(s)["objs"][Stage.ISLAND_DIG]["pos"]
+		if fx != null: fx.burst(FighterView.sim_to_world(xp[0], 300, xp[2]), Color(0.9, 0.8, 0.55), 1.8)
+
+## Skyhook Dock: the winch's ratchet as it's let go, a heavy whoosh as the net swings round; the zip line's whizz.
+func _dock_sounds(s: SimState) -> void:
+	var wl := Stage.winch_ago(s)
+	if wl >= 0:
+		var hit := s.frame - wl
+		if wl < 10 and _once(s, "winch%d" % hit): sfx.play("winch_ratchet", 0.0, 0.05)
+		if wl >= Stage.WINCH_WARN and wl < Stage.WINCH_WARN + 10 and _once(s, "netswing%d" % hit): sfx.play("whoosh_heavy", 2.0, 0.05)
+	var zl := Sim.obj_last(s, Stage.DOCK_ZIP)
+	if zl >= 0 and s.frame - zl < 10 and _once(s, "dzip%d" % zl): sfx.play("zip_whizz", -1.0, 0.08)
+
+## Gearworks Foundry's ladle: the chain lever's clank and the iron's hiss as it starts to tip, a heavy pour as it comes
+## down into the channel (2026-11-28).
+func _foundry_sounds(s: SimState) -> void:
+	var la := Stage.ladle_ago(s)
+	if la < 0: return
+	var pulled := s.frame - la
+	if la < 10 and _once(s, "ladle%d" % pulled): sfx.play("winch_ratchet", -4.0, 0.15)
+	if la >= 20 and la < 30 and _once(s, "ladlehiss%d" % pulled): sfx.play("pour_hiss", -6.0, 0.05)
+	if la >= Stage.LADLE_WARN and la < Stage.LADLE_WARN + 10 and _once(s, "ladlepour%d" % pulled): sfx.play("pour_hiss", 2.0, 0.05)
+
+## Clocktower Square's bell: a creak as it starts to swing, the great BONG as it rings (2026-11-28).
+func _bell_sounds(s: SimState) -> void:
+	var ba := Stage.bell_ago(s)
+	if ba < 0: return
+	var rung := s.frame - ba
+	if ba < 10 and _once(s, "bellhit%d" % rung): sfx.play("hit_heavy", -6.0, 0.05)
+	if ba >= Stage.BELL_WIND and ba < Stage.BELL_WIND + 10 and _once(s, "bellbong%d" % rung): sfx.play("bell_bong", 3.0, 0.0)
+
+## Rivetworks Depot's cart: its horn as it's sent, the rumble of its wheels as it rolls (2026-11-28).
+func _depot_sounds(s: SimState) -> void:
+	var ca := Stage.cart_ago(s)
+	if ca < 0: return
+	var sent := s.frame - ca
+	if ca < 10 and _once(s, "carthorn%d" % sent): sfx.play("cart_horn", 0.0, 0.03)
+	if ca >= Stage.CART_WARN and ca < Stage.CART_WARN + 10 and _once(s, "cartroll%d" % sent): sfx.play("cart_rumble", 1.0, 0.05)
+
+## Sunscorch Ruins' sun idol: a clunk as it's hit and the ground rumbling as the ball rises, the ball rolling, a soft
+## crunch as it sinks (2026-11-28).
+func _idol_sounds(s: SimState) -> void:
+	var ia := Stage.idol_ago(s)
+	if ia < 0: return
+	var hit := s.frame - ia
+	if ia < 10 and _once(s, "idolhit%d" % hit):
+		sfx.play("hit_heavy", -6.0, 0.05)
+		sfx.play("idol_rumble", 0.0, 0.03)
+	if ia >= Stage.ROLL_WARN and ia < Stage.ROLL_WARN + 10 and _once(s, "idolroll%d" % hit): sfx.play("stone_roll", 2.0, 0.05)
+	if ia >= Stage.ROLL_WARN + Stage.ROLL_TIME and ia < Stage.ROLL_WARN + Stage.ROLL_TIME + 10 and _once(s, "idolsink%d" % hit): sfx.play("crunch", -4.0, 0.1)
+
+## Frostpeak's snowball cannon: its crank ratcheting round as it's taken, a thump at each shot, a splat for each snowball
+## that stops (2026-11-28).
+func _cannon_sounds(s: SimState) -> void:
+	var ca := Stage.cannon_ago(s)
+	if ca < 0 or Stage.cannon_state(s) == 0: return
+	var hit := s.frame - ca
+	if ca < 10 and _once(s, "snowcrank%d" % hit): sfx.play("winch_ratchet", -3.0, 0.1)
+	for k in Stage.CANNON_SHOTS:
+		var u := ca - Stage.CANNON_AIM - k * Stage.CANNON_GAP
+		if u >= 0 and u < 8 and _once(s, "snowshot%d_%d" % [hit, k]): sfx.play("snow_thump", 0.0, 0.08)
+		if Stage.snow_spent(s, k) and _once(s, "snowsplat%d_%d" % [hit, k]): sfx.play("snow_splat", -2.0, 0.12)
+
+## Clawtrap Arcade's pinball bumpers: a ding at each bounce (2026-11-28).
+func _bumper_sounds(s: SimState) -> void:
+	for i in mini(Sim.obj_count(s), Stage.BUMPERS.size()):
+		var last := Sim.obj_last(s, i)
+		if last >= 0 and s.frame - last < 6 and _once(s, "ding%d_%d" % [i, last]): sfx.play("bumper_ding", -2.0, 0.06)
+
+## (--demo screenshots) the --upg-<what>-at= frames: see upg_at.
+func _upg_demo() -> void:
+	var fr := state.frame
+	var has := func(what: String) -> bool: return upg_at.has(what) and (upg_at[what] as Array).has(fr)
+	var put := func(p: int, x: int, y: int, z: int, face: int) -> void:
+		if p >= state.fighters.size(): return
+		var f: PackedInt32Array = state.fighters[p]
+		f[D.F_VX] = 0; f[D.F_VY] = 0; f[D.F_VZ] = 0
+		f[D.F_GRAB] = -1; f[D.F_HITSTOP] = 0; f[D.F_HITSTUN] = 0; f[D.F_INVULN] = 0; f[D.F_POLE] = -1
+		f[D.F_GROUNDED] = 1
+		f[D.F_X] = x; f[D.F_Y] = y; f[D.F_Z] = z; f[D.F_FACE] = face
+		Sim._set_state(f, D.S_IDLE)
+	if has.call("roof") and state.stage_phase == Stage.PH_SHIP:
+		put.call(1, 5400, Stage.CABIN_Y, -6500, 3072)
+		var hp: Array = Stage.layout(state)["objs"][Stage.SHIP_HELM]["pos"]
+		put.call(0, hp[0] - 800, hp[1], hp[2], 1024)
+		Sim.toggle_switch(state, Stage.SHIP_HELM, 0)
+	if has.call("island") and state.stage_phase != Stage.PH_ISLAND:
+		Sim._set_phase(state, Stage.PH_ISLAND)
+		Sim._begin_island(state)
+	if has.call("dig") and state.stage_phase == Stage.PH_ISLAND:
+		var xp: Array = Stage.layout(state)["objs"][Stage.ISLAND_DIG]["pos"]
+		put.call(0, xp[0] - 900, 0, xp[2] - 300, 1024)
+		Sim.toggle_switch(state, Stage.ISLAND_DIG, 0)
+	if has.call("net") and (state.stage_phase == Stage.PH_DOCK or state.stage_phase == Stage.PH_WARN):
+		var wp: Array = Stage.layout(state)["objs"][Stage.DOCK_WINCH]["pos"]
+		put.call(0, wp[0] - 1500, 0, wp[2], 1024)
+		var a := 3100
+		put.call(1, Stage.WINCH_AT[0] + Stage.NET_R * FX.sin_q(a) / 4096, 0, Stage.WINCH_AT[1] + Stage.NET_R * FX.cos_q(a) / 4096, 1024)
+		Sim.toggle_switch(state, Stage.DOCK_WINCH, 0)
+	# (2026-11-28) "ladle": P1 by the lever pulls it, P2 in the channel; "bell": P1 rings it, P2 on the cobbles near it
+	# and P3 on the plinth; "cart": P1 sends it, P2 on the track
+	if has.call("ladle") and state.stage_phase == Stage.PH_FOUNDRY:
+		var lp: Array = Stage.layout(state)["objs"][Stage.FOUNDRY_LADLE]["pos"]
+		put.call(0, lp[0] + 900, 0, lp[2], 3072)
+		put.call(1, -1200, 0, (Stage.LADLE_STRIP[2] + Stage.LADLE_STRIP[3]) / 2, 1024)
+		Sim.toggle_switch(state, Stage.FOUNDRY_LADLE, 0)
+	if has.call("bell") and (state.stage_phase == Stage.PH_CLOCK or state.stage_phase == Stage.PH_MIDNIGHT):
+		put.call(0, Stage.BELL_AT[0] - 300, 0, Stage.BELL_AT[1] - 1300, 0)
+		put.call(1, Stage.BELL_AT[0] - 2600, 0, Stage.BELL_AT[1] - 1600, 1024)
+		put.call(2, 1000, 1500, -1000, 1024)
+		Sim.toggle_switch(state, Stage.CLOCK_BELL, 0)
+	if has.call("cart") and state.stage_phase == Stage.PH_DEPOT:
+		var cx := Stage.cart_x(state)
+		put.call(0, cx - Stage.CART_HL - 700 if cx < 0 else cx + Stage.CART_HL + 700, 0, Stage.CART_Z, 1024 if cx < 0 else 3072)
+		put.call(1, -800, 0, Stage.CART_Z + 100, 3072)
+		Sim.toggle_switch(state, Stage.DEPOT_CART, 0)
+	# (2026-11-28) "idol": P1 by the idol hits it, P2 in its lane; "cannon": P1 by the cannon takes it, P2 out on the ice
+	# (P1's nearest foe), the others well away; "bumper": P2 runs into a bumper (P3 into another)
+	if has.call("idol") and state.stage_phase == Stage.PH_RUINS:
+		var ip: Array = Stage.layout(state)["objs"][Stage.RUINS_IDOL]["pos"]
+		put.call(0, ip[0] + 1100, 0, ip[2] - 200, 3072)
+		put.call(1, Stage.ROLL_X + 150, 0, -1800, 0)
+		put.call(2, -6000, 0, -2600, 1024)
+		state.objs[Stage.RUINS_IDOL * D.O_SIZE + D.O_TIMER] = 0
+		Sim.toggle_switch(state, Stage.RUINS_IDOL, 0)
+	if has.call("cannon") and (state.stage_phase == Stage.PH_FROST or state.stage_phase == Stage.PH_BLIZZARD):
+		put.call(0, Stage.CANNON_AT[0] + 1300, 0, Stage.CANNON_AT[1] - 300, 3072)
+		put.call(1, 2600, 0, 1000, 2048)
+		put.call(2, -6400, 2600, 6400, 1024)
+		put.call(3, 6400, 2600, -6400, 3072)
+		state.objs[Stage.FROST_CANNON * D.O_SIZE + D.O_TIMER] = 0
+		Sim.toggle_switch(state, Stage.FROST_CANNON, 0)
+	if has.call("bumper") and Stage.has_bumpers(state):
+		var b1: Array = Stage.BUMPERS[1]
+		var r1: int = FighterDB.hurt_r[state.fighters[1][D.F_CHAR]] + Stage.BUMPER_R + 20
+		put.call(1, b1[0] - r1 * 2 / 5, 0, b1[1] + r1 * 9 / 10, 2048 - 300)
+		if state.fighters.size() > 2:
+			var b0: Array = Stage.BUMPERS[0]
+			put.call(2, b0[0] + FighterDB.hurt_r[state.fighters[2][D.F_CHAR]] + Stage.BUMPER_R + 20, 0, b0[1], 3072)
+	if has.call("zip") and (state.stage_phase == Stage.PH_DOCK or state.stage_phase == Stage.PH_WARN) and state.fighters.size() > 1:
+		var zf: PackedInt32Array = state.fighters[1]
+		var zdef: Dictionary = FighterDB.defs[zf[D.F_CHAR]]
+		var ze: Dictionary = Stage.layout(state)["objs"][Stage.DOCK_ZIP]
+		for g in state.fighters:   # (let go of them if someone holds them)
+			if g[D.F_GRAB] == 1: g[D.F_GRAB] = -1
+		zf[D.F_INVULN] = 0
+		var zq := Sim.zip_point(ze, Sim.obj_field(state, Stage.DOCK_ZIP, D.O_A), 4500)
+		zf[D.F_VX] = 0; zf[D.F_VY] = 0; zf[D.F_VZ] = 0
+		zf[D.F_GRAB] = -1; zf[D.F_HITSTOP] = 0; zf[D.F_HITSTUN] = 0
+		zf[D.F_X] = zq[0]; zf[D.F_Y] = zq[1] - int(zdef["hurt_height"]) - 300; zf[D.F_Z] = zq[2]
+		zf[D.F_GROUNDED] = 0; zf[D.F_POLECD] = 0
+		if zf[D.F_ITEM] >= 0:
+			state.items[zf[D.F_ITEM]][D.I_STATE] = D.IS_NONE   # (whatever they held: gone, for the picture)
+			zf[D.F_ITEM] = -1
+		zf[D.F_POLE] = Stage.DOCK_ZIP
+		zf[D.F_PANG] = 4500
+		zf[D.F_PDIR] = 1
+		Sim._set_state(zf, D.S_ZIP)
+		Sim._zip_place(state, zf, zdef, ze, Sim.obj_field(state, Stage.DOCK_ZIP, D.O_A), 4500)
+
 func _once(s: SimState, what: String) -> bool:
 	var k := "%d:%s" % [s.round_no, what]
 	if voice_once.has(k): return false
 	voice_once[k] = true
-	if voice_once.size() > 400: voice_once.clear()
+	if voice_once.size() > 400:
+		# (a long match on a hazard stage: forget the rounds already over, never this one. Clearing it all made the
+		# whole round intro, the stage call, FIGHT! and the hazard horns play again in the middle of the fight)
+		var here := "%d:" % s.round_no
+		for key in voice_once.keys():
+			if not String(key).begins_with(here): voice_once.erase(key)
 	return true
 
 func _attack_voice(p: int, f: PackedInt32Array, mn: String) -> void:
@@ -3090,8 +3563,13 @@ func _voice_cues(s: SimState) -> void:
 				var named := same_char == 1 and ResourceLoader.exists(sfx.VOICE_DIR + "wins_" + who + ".wav")
 				sfx.announce(("wins_" + who) if named else ("p%d_wins" % (s.winner + 1)), false)
 			var maxhp: int = FighterDB.defs[wf[D.F_CHAR]]["hp"]
-			if wf[D.F_HP] >= maxhp: sfx.announce("perfect", false)
-			elif wf[D.F_HP] * 5 < maxhp and not (s.time_limit > 0 and s.fight_timer >= s.time_limit): sfx.announce("comeback", false)
+			_result_call = ""
+			if wf[D.F_HP] >= maxhp:
+				sfx.announce("perfect", false)
+				_result_call = "perfect"
+			elif wf[D.F_HP] * 5 < maxhp and not (s.time_limit > 0 and s.fight_timer >= s.time_limit):
+				sfx.announce("comeback", false)
+				_result_call = "comeback"
 			sfx.say(s.winner, who, "win", 3, 1.0, 1.8)
 		else:
 			var active := 0
@@ -3192,6 +3670,19 @@ func _voice_cues(s: SimState) -> void:
 		for pl in Stage.layout(s)["plats"]:
 			if Stage.is_piston(pl) and (s.stage_timer + pl[7]) % Stage.PISTON_CYCLE == Stage.PISTON_RISE_AT and _once(s, "piston%d_%d" % [pl[7], s.stage_timer / Stage.PISTON_CYCLE]):
 				sfx.play("whoosh", -8.0, 0.1)
+	if s.stage_phase == Stage.PH_RAIL: _rail_sounds(s)
+	if s.stage_phase == Stage.PH_MANOR: _manor_sounds(s)
+	if s.stage_phase == Stage.PH_CANOPY: _canopy_sounds(s)
+	if s.stage_phase == Stage.PH_SCRAP: _scrap_sounds(s)
+	if s.stage_phase == Stage.PH_AQUA: _aqua_sounds(s)
+	if s.stage_phase == Stage.PH_SHIP or s.stage_phase == Stage.PH_ISLAND: _galleon_sounds(s)
+	if s.stage_phase == Stage.PH_DOCK or s.stage_phase == Stage.PH_WARN: _dock_sounds(s)
+	if s.stage_phase == Stage.PH_FOUNDRY: _foundry_sounds(s)
+	if s.stage_phase == Stage.PH_CLOCK or s.stage_phase == Stage.PH_MIDNIGHT: _bell_sounds(s)
+	if s.stage_phase == Stage.PH_DEPOT: _depot_sounds(s)
+	if s.stage_phase == Stage.PH_RUINS: _idol_sounds(s)
+	if s.stage_phase == Stage.PH_FROST or s.stage_phase == Stage.PH_BLIZZARD: _cannon_sounds(s)
+	if Stage.has_bumpers(s): _bumper_sounds(s)
 	# frostpeak: a creak as the rings show, the icicles shattering as they land
 	var ist := Stage.icicle_state(s)
 	var icyc: int = s.stage_timer / Stage.ICICLE_EVERY + s.stage_phase * 100   # (the blizzard starts its count again)
@@ -3423,6 +3914,7 @@ func _process(delta: float) -> void:
 
 func _frame(delta: float) -> void:
 	_lap_us = Time.get_ticks_usec()
+	if sfx != null: sfx.quiet_voices = replaying and rp_dir != null and not bool(rp_dir.get("theater"))   # (the instant KO replay: no voices a second time)
 	_lost_pause_check()
 	if slowmo_until > 0 and Time.get_ticks_msec() >= slowmo_until:
 		slowmo_until = 0
@@ -3620,7 +4112,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				if OS.is_debug_build() and net == null: _new_round()
 			KEY_ESCAPE:
 				if pause_menu == null: pause_seat = LocalInput.seat_kb.find(0)   # (the seat on the main keys)
-				_toggle_pause()
+				if pause_menu != null or _can_pause(): _toggle_pause()
 			KEY_F2, KEY_F3, KEY_F4, KEY_F6, KEY_F7, KEY_F8: _lab_key(e.physical_keycode)
 			KEY_R: _replay_key()
 			KEY_ENTER, KEY_KP_ENTER: _join_device(-1, 1)   # keyboard 2 takes over the first CPU seat
@@ -3628,7 +4120,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		# a seat's own pad pauses; a free pad (nobody plays on pads here) joins as a challenger, else pauses
 		if LocalInput.seat_of_pad(e.device) >= 0 or not _join_device(e.device, -1):
 			if pause_menu == null: pause_seat = LocalInput.seat_of_pad(e.device)
-			_toggle_pause()
+			if pause_menu != null or _can_pause(): _toggle_pause()
 	if e is InputEventJoypadButton and e.pressed and e.button_index == JOY_BUTTON_BACK: _replay_key()
 
 ## Pads before the GUI: a press that's a twin (virtual) pad's copy of another pad's press is dropped, and
@@ -3686,7 +4178,7 @@ func _free_pad_press(dev: int, btn: int, ms: int) -> void:
 		var s := LocalInput.claim_lost(dev)
 		if s >= 0: _input_seat_back(s)
 		return
-	if btn == JOY_BUTTON_START and not _join_device(dev, -1): _toggle_pause()
+	if btn == JOY_BUTTON_START and not _join_device(dev, -1) and _can_pause(): _toggle_pause()
 
 ## A new challenger takes the first CPU seat nobody holds: a free pad (dev), or keyboard 2 (dev -1,
 ## scheme 1). Local play only. True if they joined.
@@ -3787,6 +4279,7 @@ func _join(p: int) -> bool:
 	slots[p]["kind"] = "human"
 	bots.erase(p)
 	if arcade_stage > 0 and p == 1: arcade_coop = true   # co-op Arcade from here on (P1's partner from the next fight)
+	p2_joined_round = state.round_no if state.round_over > 0 else -1
 	hud.setup(state, slots)
 	challenger_until = t + 2.5
 	challenger_seat = p
@@ -3794,6 +4287,8 @@ func _join(p: int) -> bool:
 	return true
 
 var challenger_until := -1.0
+var p2_joined_round := -1
+var _result_call := ""   # the last round's "perfect" / "comeback" (the Arcade clear doesn't say it again)   # the round whose results P2 joined during (that round was still the CPU's)
 var challenger_seat := 0
 
 ## R / Back: during the results, watch the fight again; during a replay, skip back to the results.
@@ -3843,6 +4338,9 @@ func _toggle_pause(focus_i := 0, quick := false) -> void:
 		_rematch(), "restart"])
 	items.append(["Main menu", func():   # (menu.tscn opens on the main menu: the title screen shows once per session)
 		_close_pause()
+		if tutorial != null and not GameConfig.seen_tutorial:   # (left HOW TO PLAY part-way: it has been seen, stop pointing at it)
+			GameConfig.seen_tutorial = true
+			GameConfig.save_settings()
 		if net != null: multiplayer.multiplayer_peer = null
 		GameConfig.args = PackedStringArray()
 		get_tree().change_scene_to_file("res://view/menu.tscn"), "home"])
@@ -4052,10 +4550,19 @@ var _pause_sub_from := 0    # index of the main-list button that opened that pag
 var pause_seat := -1        # the seat whose Start / Esc opened the pause menu (-1: not known; see _pause_whose)
 
 ## Window lost focus during a local fight: open the pause menu (online matches can't stop).
+## Somewhere a pause menu makes sense: a fight, not the screens between them (the ending, the continue countdown,
+## the route choice, the Adventure's map, ARCADE CLEAR!). A spare pad's Start or a focus loss on one of those used to
+## pause the tree under them: the ending then went to the menu with the game still paused (frozen), the continue
+## countdown ran out under the pause menu, and the map's B went to the map instead of closing it.
+func _can_pause() -> bool:
+	if choosing_route or ending_layer != null or continue_layer != null or arcade_clear_at >= 0.0: return false
+	if survival_over_at >= 0.0 or game_over_at >= 0.0: return false
+	if adv_map != null and adv_map.visible: return false
+	return true
+
 func _auto_pause() -> void:
 	if net != null or pause_menu != null or state == null or demo or replaying: return
-	if state.round_over != 0 or choosing_route or ending_layer != null or continue_layer != null: return
-	if survival_over_at >= 0.0 or game_over_at >= 0.0: return
+	if state.round_over != 0 or not _can_pause(): return
 	if shot_dir != "" or ui_shot != "" or moves_shot != "": return   # (capture runs)
 	_toggle_pause()
 
@@ -4342,6 +4849,11 @@ func _build_stage(id: int) -> void:
 		5: stage = StageRuins.new()
 		6: stage = StageFrost.new()
 		7: stage = StageArcade.new()
+		8: stage = StageRail.new()
+		9: stage = StageManor.new()
+		10: stage = StageCanopy.new()
+		11: stage = StageScrap.new()
+		12: stage = StageAqua.new()
 		_: stage = StageSkyhook.new()
 	stage_node = stage
 	built_stage = id
@@ -4477,9 +4989,12 @@ func _drive_col(owner: int) -> Color:
 	if owner < 0 or owner >= state.fighters.size(): return Color(-1, 0, 0)
 	return Color(FighterDB.defs[state.fighters[owner][D.F_CHAR]].get("pc_color", "#73c0ff"))
 
+var _plain_item_mat := {}
 func _drive_mat(kind: int, owner: int) -> StandardMaterial3D:
 	var c := _drive_col(owner)
-	if c.r < 0: return _item_mesh(kind)[1]
+	if c.r < 0:   # (no owner, the Colossus's boulders: the item's own material, looked up once; it used to build and throw away a mesh every frame per boulder to reach it)
+		if not _plain_item_mat.has(kind): _plain_item_mat[kind] = _item_mesh(kind)[1]
+		return _plain_item_mat[kind]
 	var key := "drive_%d_%s" % [kind, c.to_html(false)]
 	if kind == Sim.IK_BOLT: return _mat(key, c.lerp(Color.WHITE, 0.45), 0.0, 0.2, c, 9.0)
 	return _mat(key, c.darkened(0.6), 0.1, 0.8, c, 1.8)
@@ -4773,8 +5288,8 @@ func _gear_node(kind: int) -> Node3D:
 			root.add_child(flame)
 	return root
 
-const STAGE_CALLS := ["stage_skyhook", "stage_foundry", "stage_clock", "stage_depot", "stage_galleon", "stage_ruins", "stage_frost", "stage_arcade"]
-const STAGE_MUSIC := ["skyhook", "foundry", "clock", "depot", "galleon", "ruins", "frost", "arcade"]
+const STAGE_CALLS := ["stage_skyhook", "stage_foundry", "stage_clock", "stage_depot", "stage_galleon", "stage_ruins", "stage_frost", "stage_arcade", "stage_rail", "stage_manor", "stage_canopy", "stage_scrapyard", "stage_aquarium"]   # (no stage_rail / stage_manor / stage_canopy / stage_scrapyard / stage_aquarium line recorded yet: Sfx skips a missing one)
+const STAGE_MUSIC := ["skyhook", "foundry", "clock", "depot", "galleon", "ruins", "frost", "arcade", "rail", "manor", "canopy", "scrapyard", "aquarium"]
 const CANNONBALL_VIEW := 97
 const METEOR_VIEW := 99
 const DRIVE_ROCK_VIEW := 98
@@ -5040,6 +5555,7 @@ func _spread_floor_items() -> void:
 	var rad: Array[float] = []
 	var pin: Array[bool] = []
 	var key: Array[int] = []   # what was lying where: the layout is only worked out again when this changes
+	var who: Array[int] = []   # ... and just which items, for the rate limit below
 	for i in state.items.size():
 		var it: PackedInt32Array = state.items[i]
 		var r := _spread_radius(it)
@@ -5051,13 +5567,21 @@ func _spread_floor_items() -> void:
 		at.append(FighterView.sim_to_world(it[D.I_X], it[D.I_Y], it[D.I_Z]))
 		rad.append(r)
 		pin.append(not _is_floor_pickup(it))
-		key.append_array([i, it[D.I_KIND], it[D.I_X], it[D.I_Y], it[D.I_Z], int(pin[-1])])
+		key.append_array([i, it[D.I_KIND], it[D.I_X] / 150, it[D.I_Y] / 150, it[D.I_Z] / 150, int(pin[-1])])
+		who.append_array([i, it[D.I_KIND], int(pin[-1])])
 	for i in _spread.keys():
 		if i >= state.items.size():
 			_spread.erase(i)
 			_spread_scale.erase(i)
-	if key != _spread_key:
+	# The same items only moved (the Foundry's belts, the Galleon's waves and the Frostpeak gusts carry everything on
+	# the floor every tick): worked out again ten times a second at most, the easing covers the rest. Something new
+	# landed or went: at once. (It used to run every frame on those stages: up to 12 x 12 passes over every pair,
+	# several milliseconds of a handheld's frame with a pile of items; 2026-11-27.)
+	var moved_only: bool = who == _spread_who and key != _spread_key
+	if key != _spread_key and (not moved_only or t - _spread_solved_t >= 0.1):
 		_spread_key = key
+		_spread_who = who
+		_spread_solved_t = t
 		_spread_solve(idx, at, rad, pin)
 	var k := 1.0 - exp(-SPREAD_EASE * dt)
 	for a in idx.size():
@@ -5069,6 +5593,8 @@ func _spread_floor_items() -> void:
 		print("SPREAD items=%d tightest gap=%.3f m smallest=%.2f" % _spread_report(idx, at, rad, pin))
 
 var _spread_key: Array[int] = []
+var _spread_who: Array[int] = []
+var _spread_solved_t := -1.0
 var _spread_goal := {}        # item index -> nudge the layout wants
 var _spread_goal_scale := {}  # item index -> size the layout wants
 
@@ -5705,3 +6231,5 @@ func _fit_above_hud(pts: Array[Vector3]) -> void:
 func _exit_tree() -> void:
 	_run_summary()
 	Engine.time_scale = 1.0   # (never leave the game in slow motion)
+	if get_tree() != null: get_tree().paused = false   # (nor paused: the menu has no way to unpause it)
+	GameConfig.set_paused(false)

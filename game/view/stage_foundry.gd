@@ -4,7 +4,8 @@
 ##   - the molten flood that pours across the floor once a minute;
 ##   - the furnace bursting (Stage.PH_MELT): the floor seams glow and the room shakes for 5 s, then four
 ##     gear towers rise out of the vent grates, the freight lift locks at the top, and the melt floods
-##     the floor for good.
+##     the floor for good;
+##   - (2026-11-28) the molten ladle over its channel south of the dais (_ladle), and steam-pipe models on the poles.
 ## Reuses the Skyhook helpers (materials, poles, catwalks, the lift, hatches, pole fading).
 class_name StageFoundry
 extends StageSkyhook
@@ -17,6 +18,24 @@ var furnace_light: OmniLight3D
 var risers: Array = []          # [plat (PH_MELT), body MeshInstance3D, cap Node3D, gear Node3D] gear towers
 var lift_foundry: Array = []    # the freight lift's PH_FOUNDRY entry ...
 var lift_melt: Array = []       # ... and its PH_MELT entry (locked at the top)
+# The molten ladle (2026-11-28; Stage.ladle_state): ld_* (no other class uses these names).
+var ld_root: Node3D             # the ladle (model) hanging over the channel's +X end, turned so its spout faces -X
+var ld_pivot: Node3D            # its bowl, tipping round the trunnions (the chains stay)
+var ld_lip_local := Vector3.ZERO   # the spout's lip in ld_pivot's space
+var ld_tilt := 0.0              # radians
+var ld_stream: MeshInstance3D   # the pour, from the lip down to the channel
+var ld_river: MeshInstance3D    # the molten stream running along the channel
+var ld_river_mat: ShaderMaterial
+var ld_warn: MeshInstance3D     # the channel marked (the warning)
+var ld_warn_mat: ShaderMaterial
+var ld_drips: CPUParticles3D
+var ld_splash: CPUParticles3D
+var ld_light: OmniLight3D
+var ld_handle: Node3D           # the lever's handle (pulled down while busy)
+var ld_ring: MeshInstance3D     # round the lever while it's ready
+var ld_lamp: StandardMaterial3D
+var ld_lamp_light: OmniLight3D
+var ld_glow: OmniLight3D        # the molten iron's glow over the bowl
 
 func build() -> void:
 	var lay: Dictionary = Stage.LAYOUTS[Stage.PH_FOUNDRY]
@@ -28,13 +47,265 @@ func build() -> void:
 	deck.visible = false
 	_floor(lay["half"] / 1000.0)
 	_walls(lay["half"] / 1000.0)
-	_poles(lay["poles"])
+	_poles(lay["poles"], "foundry_pipe", PIPE_H, PIPE_R)   # (2026-11-28: steam pipes on the poles)
 	_foundry_platforms(lay["plats"])
 	_hatches(lay.get("hatches", []))
 	_vents(lay.get("vents", []))
 	_flood(lay["half"] / 1000.0)
 	_gear_towers()
+	_ladle(lay["half"] / 1000.0, lay["objs"][Stage.FOUNDRY_LADLE])
 	cur = self
+
+const PIPE_H := 6.0             # the pipe model on the poles (its own proportions: an 8.2 m post stretched it)
+const PIPE_R := 0.46
+
+# ------------------------------------------------------------------- the molten ladle (2026-11-28)
+## The ladle (PropModels "foundry_ladle") hangs from a trolley on an I-beam out from the far +X wall, over the +X end of
+## its channel (Stage.LADLE_STRIP: an iron gutter across the floor north of the dais, hazard-striped along its sides);
+## its bowl is cut off the model at load so it tips round its trunnions while the chains stay. The chain lever beside
+## it: a post with a red handle, a chain up to the bowl; a green ring round it and a lamp (green ready, amber busy, red
+## cooling or held while the flood is coming). Pulled: the bowl tilts and drips glowing iron and the channel lights up
+## in red stripes (running the way the iron will run), then it pours: a glowing stream down into the channel and the
+## molten iron running along it (sparks where it lands, an orange glow), then it cools and the bowl swings back.
+const LD_H := 2.4               # the ladle model's height (m), chains and hook included
+const LD_BOTTOM := 2.5          # its bowl's bottom over the floor (it never hangs in anyone's way)
+const LD_X := 3.35              # where it hangs: tipped, its lip comes down over the channel's +X end
+const LD_BEAM_Y := 5.35
+const LD_TILT_WARN := 0.55      # radians it tips while warning ...
+const LD_TILT_POUR := 1.25      # ... and pouring
+func _ladle(half: float, e: Dictionary) -> void:
+	var iron := _plain("iron", Color(0.18, 0.17, 0.16), 0.9, 0.45)
+	var trim := _pbr("brass", "brass", 1.2, 0.85)
+	var dark := _plain("seam", Color(0.08, 0.07, 0.06), 0.6, 0.6)
+	var stripe := _plain("hazard", Color(0.95, 0.7, 0.1), 0.0, 0.6)
+	var x0: float = Stage.LADLE_STRIP[0] / 1000.0
+	var x1: float = Stage.LADLE_STRIP[1] / 1000.0
+	var zc: float = -(Stage.LADLE_STRIP[2] + Stage.LADLE_STRIP[3]) / 2000.0
+	var zw: float = (Stage.LADLE_STRIP[3] - Stage.LADLE_STRIP[2]) / 1000.0
+	var ln := x1 - x0
+	# the channel: an iron gutter flush with the floor, hazard stripes down both sides
+	_box(Vector3(ln, 0.012, zw), Vector3((x0 + x1) / 2, 0.006, zc), dark)
+	for sd in [-1.0, 1.0]:
+		var ez: float = zc + sd * (zw / 2 - 0.06)
+		_box(Vector3(ln + 0.12, 0.028, 0.12), Vector3((x0 + x1) / 2, 0.014, ez), iron)
+		var nk := int(ln / 0.5)
+		for k in nk:
+			if k % 2 == 0: _box(Vector3(ln / nk - 0.02, 0.03, 0.07), Vector3(x0 + (k + 0.5) * ln / nk, 0.016, ez - sd * 0.12), stripe)
+	for ex in [x0, x1]: _box(Vector3(0.12, 0.028, zw), Vector3(ex, 0.014, zc), iron)
+	# the warning stripes over it, and the molten iron that runs along it
+	ld_warn_mat = _stripe_mat()
+	ld_warn_mat.set_shader_parameter("reps", 8.0)
+	ld_warn = _flat_rect(Vector3((x0 + x1) / 2, 0.035, zc), ln, zw, ld_warn_mat)
+	ld_warn.visible = false
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled;
+uniform float heat = 1.0;
+uniform float alpha = 1.0;
+varying vec2 wp;
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz; }
+void fragment() {
+	vec2 p = wp * 1.7 + vec2(TIME * 2.2, 0.0);
+	float v = n(p) * 0.6 + n(p * 2.3 + vec2(TIME * 1.1, 0.0)) * 0.4;
+	float crust = clamp(smoothstep(0.62, 0.8, v) * 0.6 + (1.0 - heat) * 0.9, 0.0, 1.0);
+	vec3 hot = mix(vec3(1.0, 0.56, 0.1), vec3(0.95, 0.2, 0.03), v);
+	ALBEDO = mix(hot * (0.78 + 0.22 * heat), vec3(0.16, 0.05, 0.02), crust);
+	float edge = smoothstep(0.0, 0.14, UV.y) * smoothstep(1.0, 0.86, UV.y);
+	ALPHA = alpha * mix(0.55, 1.0, edge);
+}"""
+	ld_river_mat = ShaderMaterial.new()
+	ld_river_mat.shader = sh
+	ld_river_mat.set_meta("painted", true)
+	ld_river = _flat_rect(Vector3(x1, 0.045, zc), 1.0, zw - 0.1, ld_river_mat)
+	ld_river.visible = false
+	# the I-beam out from the far +X wall, the trolley over the channel's end
+	var wall_x := half + 0.6
+	var bx := LD_X - 0.9
+	_box(Vector3(wall_x - bx, 0.36, 0.22), Vector3((wall_x + bx) / 2, LD_BEAM_Y, zc), iron)
+	for yy in [LD_BEAM_Y - 0.17, LD_BEAM_Y + 0.17]: _box(Vector3(wall_x - bx, 0.04, 0.4), Vector3((wall_x + bx) / 2, yy, zc), iron)
+	_box(Vector3(0.5, 0.36, 0.5), Vector3(wall_x - 0.3, LD_BEAM_Y, zc), trim)   # its bracket on the wall
+	_box(Vector3(0.6, 0.3, 0.5), Vector3(LD_X, LD_BEAM_Y - 0.33, zc), trim)      # the trolley
+	_cyl(0.05, 0.05, LD_BEAM_Y - 0.45 - (LD_BOTTOM + LD_H) + 0.1, Vector3(LD_X, (LD_BEAM_Y - 0.45 + LD_BOTTOM + LD_H) / 2, zc), iron, Vector3.ZERO, 8)
+	# the ladle
+	ld_root = Node3D.new()
+	ld_root.position = Vector3(LD_X, LD_BOTTOM, zc)
+	ld_root.rotation.y = PI   # (its spout, +X on the model, toward -X: along the channel)
+	cur.add_child(ld_root)
+	ld_pivot = Node3D.new()
+	var piv := Vector3(0, LD_H * 0.5, 0)
+	ld_pivot.position = piv
+	ld_root.add_child(ld_pivot)
+	var w := 0.6
+	var rim := LD_H * 0.54
+	if PropModels.has("foundry_ladle"):
+		var m := PropModels.fit("foundry_ladle", Vector3(0, LD_H, 0))
+		ld_root.add_child(m)
+		var cut := _split_model(m, func(f: Vector3) -> bool: return f.y < 0.6)
+		if not cut.is_empty():
+			var bowl: MeshInstance3D = cut[0]
+			bowl.transform = Transform3D(Basis.IDENTITY, -piv) * bowl.transform
+			ld_pivot.add_child(bowl)
+			var lo: Vector3 = cut[1]
+			var hi: Vector3 = cut[2]
+			w = hi.x - lo.x
+			rim = hi.y
+		else:
+			m.reparent(ld_pivot, false)
+			m.position = -piv
+	else:
+		var bowl_mat := _plain("ld_bowl", Color(0.35, 0.22, 0.16), 0.5, 0.6)
+		_cyl(0.65, 0.5, 1.2, Vector3(0, 0.6, 0) - piv, bowl_mat, Vector3.ZERO, 20, ld_pivot)
+		w = 1.3
+		rim = 1.2
+	ld_lip_local = Vector3(w * 0.5, rim, 0) - piv
+	var melt := _plain("ld_melt", Color(1.0, 0.5, 0.1), 0.0, 1.0, Color(1.0, 0.45, 0.08), 3.0)
+	# the stream (a glowing column, stretched from the lip down to the channel each frame)
+	ld_stream = MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.09; sm.bottom_radius = 0.16; sm.height = 1.0; sm.radial_segments = 10
+	ld_stream.mesh = sm
+	ld_stream.material_override = melt
+	ld_stream.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ld_stream.visible = false
+	cur.add_child(ld_stream)
+	ld_drips = _ld_particles(Color(1.0, 0.55, 0.12), 24, 0.9, 0.0, 1.0)
+	ld_splash = _ld_particles(Color(1.0, 0.7, 0.2), 70, 0.5, 2.5, 4.5)
+	ld_light = OmniLight3D.new()
+	ld_light.light_color = Color(1.0, 0.5, 0.15)
+	ld_light.light_energy = 0.0
+	ld_light.omni_range = 7.0
+	cur.add_child(ld_light)
+	ld_glow = OmniLight3D.new()
+	ld_glow.light_color = Color(1.0, 0.55, 0.2)
+	ld_glow.light_energy = 0.6
+	ld_glow.omni_range = 3.5
+	ld_glow.position = ld_root.position + Vector3(0, rim + 0.4, 0)
+	cur.add_child(ld_glow)
+	# the chain lever: an iron post, a red handle on a pivot, a chain from it up to the bowl's trunnion
+	var pos: Array = e["pos"]
+	var lv := FighterView.sim_to_world(pos[0], 0, pos[2])
+	_box(Vector3(0.5, 0.12, 0.5), lv + Vector3(0, 0.06, 0), iron)
+	_cyl(0.07, 0.09, 1.3, lv + Vector3(0, 0.65, 0), iron, Vector3.ZERO, 10)
+	ld_handle = Node3D.new()
+	ld_handle.position = lv + Vector3(0, 1.25, 0)
+	cur.add_child(ld_handle)
+	var red := _plain("ld_red", Color(0.85, 0.12, 0.08), 0.2, 0.5)
+	_cyl(0.035, 0.035, 0.7, Vector3(0, 0.0, 0.3), iron, Vector3(PI / 2, 0, 0), 8, ld_handle)
+	_cyl(0.06, 0.06, 0.22, Vector3(0, 0.0, 0.66), red, Vector3(0, 0, PI / 2), 10, ld_handle)
+	_cyl(0.08, 0.08, 0.16, Vector3.ZERO, trim, Vector3(0, 0, PI / 2), 12, ld_handle)
+	var tr := ld_root.position + Vector3(0, LD_H * 0.5, 0) + (lv - ld_root.position).normalized() * 0.2
+	_dk_seg(cur, lv + Vector3(0, 1.3, 0), Vector3(tr.x, LD_BOTTOM + LD_H * 0.5, tr.z), 0.025, iron)
+	ld_ring = _dk_ring(float(int(e.get("r", 500))) / 1000.0 + 0.5, 0.12, _dk_glow(Color(0.35, 1.0, 0.45), 2.0, 0.7))
+	ld_ring.position = lv + Vector3(0, 0.03, 0)
+	ld_lamp = _dk_glow(Color(0.3, 1.0, 0.4), 2.5, 1.0)
+	var lamp := MeshInstance3D.new()
+	var lm := SphereMesh.new()
+	lm.radius = 0.11; lm.height = 0.22
+	lamp.mesh = lm
+	lamp.material_override = ld_lamp
+	lamp.position = lv + Vector3(0, 1.42, 0)
+	cur.add_child(lamp)
+	ld_lamp_light = OmniLight3D.new()
+	ld_lamp_light.light_color = Color(0.3, 1.0, 0.4)
+	ld_lamp_light.light_energy = 0.6
+	ld_lamp_light.omni_range = 2.5
+	ld_lamp_light.position = lamp.position + Vector3(0, 0.25, 0)
+	cur.add_child(ld_lamp_light)
+
+## Glowing bits of molten iron (drips from the lip, sparks where the stream lands).
+func _ld_particles(c: Color, n: int, life: float, v0: float, v1: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.emitting = false
+	p.amount = n
+	p.lifetime = life
+	p.direction = Vector3.UP
+	p.spread = 70.0 if v1 > 1.5 else 10.0
+	p.initial_velocity_min = v0
+	p.initial_velocity_max = v1
+	p.gravity = Vector3(0, -9.0, 0)
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.2
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.09, 0.09)
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mm.vertex_color_use_as_albedo = true
+	mm.set_meta("painted", true)
+	qm.material = mm
+	p.mesh = qm
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(c.r * 1.6, c.g * 1.4, c.b, 1.0))
+	ramp.set_color(1, Color(0.4, 0.1, 0.05, 0.0))
+	p.color_ramp = ramp
+	cur.add_child(p)
+	return p
+
+## The ladle each frame: the bowl tips and rights itself, drips, the stream and the iron running along the channel, the
+## channel's stripes, the lever, the ring and the lamp.
+func _ld_update(s: SimState, delta: float) -> void:
+	if ld_root == null: return
+	var st := Stage.ladle_state(s)
+	var ago := Stage.ladle_ago(s)
+	var want := 0.0
+	match st:
+		1: want = LD_TILT_WARN * clampf(ago / 40.0, 0.0, 1.0) + sin(phase_t * 22.0) * 0.03
+		2: want = LD_TILT_POUR
+		3: want = LD_TILT_POUR * (1.0 - clampf(float(ago - Stage.LADLE_WARN - Stage.LADLE_POUR) / Stage.LADLE_RIGHT, 0.0, 1.0))
+	ld_tilt = move_toward(ld_tilt, want, delta * (2.5 if st == 2 else 1.6))
+	ld_pivot.rotation.z = -ld_tilt
+	var lip := ld_pivot.global_transform * ld_lip_local
+	var zc: float = -(Stage.LADLE_STRIP[2] + Stage.LADLE_STRIP[3]) / 2000.0
+	var x0: float = Stage.LADLE_STRIP[0] / 1000.0
+	var x1: float = Stage.LADLE_STRIP[1] / 1000.0
+	ld_drips.position = lip
+	ld_drips.emitting = st == 1 and ago > 20
+	# the pour: from the lip straight down into the channel, the iron running along it
+	var pouring := st == 2
+	ld_stream.visible = pouring and ld_tilt > LD_TILT_POUR * 0.6
+	var land := Vector3(lip.x, 0.05, zc)
+	if ld_stream.visible:
+		var hh := maxf(lip.y - land.y, 0.1)
+		ld_stream.position = Vector3(lip.x, land.y + hh / 2, lip.z)
+		ld_stream.scale = Vector3(1.0 + 0.15 * sin(phase_t * 30.0), hh, 1.0)
+	ld_splash.position = land
+	ld_splash.emitting = ld_stream.visible
+	var heat := 1.0
+	var reach := 0.0
+	if pouring:
+		reach = (x1 * 1000.0 - Stage.pour_front(s)) / 1000.0
+	elif st == 3:
+		reach = x1 - x0
+		heat = 1.0 - clampf(float(ago - Stage.LADLE_WARN - Stage.LADLE_POUR) / Stage.LADLE_RIGHT, 0.0, 1.0)
+	ld_river.visible = reach > 0.02 and heat > 0.02
+	if ld_river.visible:
+		ld_river.scale = Vector3(reach, 1, 1)
+		ld_river.position = Vector3(x1 - reach / 2, 0.045, zc)
+		ld_river_mat.set_shader_parameter("heat", heat)
+		ld_river_mat.set_shader_parameter("alpha", clampf(heat * 1.5, 0.0, 1.0))
+	ld_light.position = Vector3(x1 - reach / 2, 0.8, zc)
+	ld_light.light_energy = (3.0 if pouring else 2.0 * heat) if ld_river.visible else 0.0
+	ld_glow.light_energy = 0.6 + (1.2 if st == 1 or st == 2 else 0.0) + 0.15 * sin(phase_t * 5.0)
+	# the warning: the channel striped, pulsing, the stripes running the way the iron will run (-X)
+	ld_warn.visible = st == 1 or (pouring and ld_river.visible and reach < x1 - x0 - 0.05)
+	if ld_warn.visible:
+		ld_warn_mat.set_shader_parameter("a", 0.8 + 0.2 * sin(phase_t * 14.0) if st == 1 else 0.6)
+		ld_warn_mat.set_shader_parameter("t", phase_t)
+		ld_warn_mat.set_shader_parameter("dir", -1.0)
+	# the lever, its ring and lamp
+	var busy := st == 1 or st == 2
+	ld_handle.rotation.x = move_toward(ld_handle.rotation.x, 0.9 if busy else 0.0, delta * 6.0)
+	var melt := s.stage_phase == Stage.PH_MELT
+	var ready := not melt and st == 0 and Sim.obj_field(s, Stage.FOUNDRY_LADLE, D.O_TIMER) == 0
+	ld_ring.visible = ready
+	var c := Color(0.3, 1.0, 0.4) if ready else (Color(1.0, 0.7, 0.2) if busy else Color(1.0, 0.25, 0.2))
+	ld_lamp.albedo_color = c
+	ld_lamp.emission = c
+	ld_lamp_light.light_color = c
+	ld_lamp_light.light_energy = 0.0 if melt else 0.6
 
 func _foundry_environment() -> void:
 	var env := WorldEnvironment.new()
@@ -415,11 +686,12 @@ func update_phase(s: SimState, delta: float) -> void:
 		flood_mat.set_shader_parameter("heat", 1.0 - k2)
 	if furnace_light != null:
 		furnace_light.light_energy = 3.5 + (2.5 if fl > 0 else 0.0) + (3.0 if warn or melt else 0.0) + 0.5 * sin(phase_t * 5.0)
+	_ld_update(s, delta)
 
 ## The HUD line for the burst and the melt (main shows it over the usual phase text): [text, colour] or [].
 func phase_text(s: SimState, t: float) -> Array:
 	var w := Stage.shift_warning(s)
-	if w > 0: return ["THE FURNACE IS BURSTING!  GET UP HIGH!   %d" % w, Color(1, 0.35, 0.1).lerp(Color(1, 0.9, 0.5), 0.5 + 0.5 * sin(t * 16.0))]
+	if w > 0: return [TranslationServer.translate("THE FURNACE IS BURSTING!  GET UP HIGH!   %d") % w, Color(1, 0.35, 0.1).lerp(Color(1, 0.9, 0.5), 0.5 + 0.5 * sin(t * 16.0))]
 	if s.stage_phase == Stage.PH_MELT:
 		if s.stage_timer < Stage.MELT_FLOOD_AT: return ["GEAR TOWERS RISING!  CLIMB!", Color(1, 0.75, 0.3).lerp(Color(1, 1, 0.8), 0.5 + 0.5 * sin(t * 14.0))]
 		if s.stage_timer < Stage.MELT_FLOOD_AT + 180: return ["THE FLOOR IS MOLTEN!  STAY UP HIGH!", Color(1, 0.55, 0.15)]
@@ -430,4 +702,6 @@ func shake(s: SimState) -> float:
 	if s.stage_phase == Stage.PH_MELT: return 0.12 if s.stage_timer < Stage.RISE_TICKS else 0.0
 	var t := s.stage_timer % Stage.FLOOD_CYCLE
 	if t >= Stage.FLOOD_WARN_AT and t < Stage.FLOOD_AT: return 0.05
+	var la := Stage.ladle_ago(s) - Stage.LADLE_WARN
+	if la >= 0 and la < 12: return 0.04   # (the ladle's iron hits the channel)
 	return 0.0

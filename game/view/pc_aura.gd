@@ -442,7 +442,17 @@ func _make_wings(solid := false) -> void:
 
 ## Feathered energy wing: tapered, streaked, fading at the tips. u runs root→tip.
 ## solid: saturated colour darkening toward the edges, for mix blending.
+## Made once per colour and kind, then shared (it was 18,432 pixels worked out in script for every fighter view built:
+## the fight's, each HUD face's and each select-screen panel's, tens of milliseconds a time; 2026-11-27).
+static var _wing_cache := {}
 func _wing_texture(solid := false) -> Texture2D:
+	var ck := "%s|%s|%s" % [color.to_html(), str(solid), _vivid().to_html() if solid else ""]
+	if _wing_cache.has(ck): return _wing_cache[ck]
+	var tex := _make_wing_texture(solid)
+	_wing_cache[ck] = tex
+	return tex
+
+func _make_wing_texture(solid: bool) -> Texture2D:
 	var w := 192
 	var h := 96
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)

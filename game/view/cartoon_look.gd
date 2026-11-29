@@ -14,6 +14,26 @@ const SKIES := {
 	5: [Color(0.15, 0.48, 0.95), Color(0.85, 0.92, 1.0), Color(0.86, 0.72, 0.5), 0.22, false],# Sunscorch Ruins
 	6: [Color(0.25, 0.55, 0.95), Color(0.85, 0.93, 1.0), Color(0.9, 0.94, 1.0), 0.3, false],  # Frostpeak Observatory
 	7: [Color(0.18, 0.5, 0.98), Color(0.75, 0.9, 1.0), Color(0.2, 0.55, 0.85), 0.4, false],   # Clawtrap Arcade
+	8: [Color(0.28, 0.45, 0.9), Color(1.0, 0.8, 0.58), Color(0.42, 0.56, 0.3), 0.3, false],   # Rail Runner (sunset)
+	9: [Color(0.04, 0.05, 0.2), Color(0.1, 0.1, 0.34), Color(0.07, 0.07, 0.24), 0.15, false],  # Hollowmoor Manor (night)
+	10: [Color(0.2, 0.55, 0.95), Color(0.95, 0.94, 0.82), Color(0.62, 0.78, 0.72), 0.3, false], # Canopy Village (a sunny morning; misty valley)
+	11: [Color(0.42, 0.3, 0.62), Color(1.0, 0.6, 0.32), Color(0.5, 0.34, 0.3), 0.32, false],   # Scrapjaw Yard (sunset)
+	12: [Color(0.1, 0.42, 0.66), Color(0.24, 0.66, 0.78), Color(0.05, 0.28, 0.42), 0.0, false],   # Tidewater Aquarium (under the sea: no clouds)
+}
+## Undersea stages: they keep their own lights (sunbeams down through the water, a cool fill) instead of the sunny ones,
+## and get a blue-green ambient and a deep blue haze: [ambient colour, ambient energy, fog colour].
+const UNDERWATER := {
+	12: [Color(0.5, 0.78, 0.86), 0.55, Color(0.1, 0.4, 0.6)],
+}
+## Sunset stages: they keep their own low, orange sun (long shadows) instead of the high white one, and get a warm
+## haze: [fog colour].
+const SUNSET := {
+	11: [Color(1.0, 0.7, 0.48)],
+}
+## Night stages: they keep their own lights (a moon, candles) instead of the sunny ones, and get a dim coloured
+## ambient and a dark fog in place of the daylight haze: [ambient colour, ambient energy, fog colour].
+const NIGHT := {
+	9: [Color(0.42, 0.4, 0.64), 0.85, Color(0.16, 0.14, 0.34)],
 }
 
 ## Stage materials (by their key in the stage's `mats`) that change colour for the cartoon look:
@@ -116,7 +136,7 @@ static func apply(stage: Node3D, id: int) -> void:
 		elif c is DirectionalLight3D: suns.append(c)
 	if env != null: _environment(env, id)
 	if "cartoon" in stage: stage.set("cartoon", true)
-	_lights(suns)
+	if not NIGHT.has(id) and not SUNSET.has(id) and not UNDERWATER.has(id): _lights(suns)
 	var mats: Dictionary = stage.get("mats") if "mats" in stage else {}
 	for k in mats:
 		var m = mats[k]
@@ -176,6 +196,19 @@ static func _environment(e: Environment, id: int) -> void:
 	e.adjustment_saturation = 1.1   # (was 1.3: the stages out-shouted the fighters)
 	e.adjustment_contrast = 1.06
 	e.adjustment_brightness = 1.0
+	if NIGHT.has(id):   # moonlight and candles: a dim coloured ambient, a dark fog
+		var nt: Array = NIGHT[id]
+		e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		e.ambient_light_color = nt[0]
+		e.ambient_light_energy = nt[1]
+		e.fog_light_color = nt[2]
+	if SUNSET.has(id): e.fog_light_color = SUNSET[id][0]
+	if UNDERWATER.has(id):   # sunbeams through the sea: a blue-green ambient, a deep blue haze
+		var uw: Array = UNDERWATER[id]
+		e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		e.ambient_light_color = uw[0]
+		e.ambient_light_energy = uw[1]
+		e.fog_light_color = uw[2]
 
 static func _lights(suns: Array) -> void:
 	for k in suns.size():

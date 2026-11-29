@@ -1881,8 +1881,12 @@ func _freefall_steer() -> bool:
 	var moved_b: int = bz - b[D.F_Z]
 	for i in 40: Sim.step(s, PackedByteArray([0, 0, 0, 0]))
 	var stopped: bool = absi(a[D.F_VX]) < 10 and absi(b[D.F_VZ]) < 10
-	print("freefall_steer: corvo moved ", moved_a, " gully moved ", moved_b, " drifts to a stop=", stopped)
-	return moved_a > 2500 and moved_b > 2500 and stopped
+	# knocked out in the fall (0 life, launched): no mid-air recovery to fight on with no life (2026-11-27)
+	a[D.F_HP] = 0; Sim._set_state(a, D.S_LAUNCHED)
+	for i in 70: Sim.step(s, PackedByteArray([D.IN_ATTACK, 0, 0, 0]))
+	var ko_stays_down: bool = a[D.F_STATE] != D.S_AIR and a[D.F_STATE] != D.S_ATTACK
+	print("freefall_steer: corvo moved ", moved_a, " gully moved ", moved_b, " drifts to a stop=", stopped, " knocked-out stays out=", ko_stays_down)
+	return moved_a > 2500 and moved_b > 2500 and stopped and ko_stays_down
 
 ## One Attack button: Attack chains p1-p2-p3; Attack+Jump and Action+Jump are the two specials,
 ## pressed on the same tick or a tick or two apart in either order.
@@ -2008,8 +2012,11 @@ func _help_rescue() -> bool:
 	_step_n(s, 120)
 	a[D.F_HP] = 0; Sim._set_state(a, D.S_DOWN)
 	c[D.F_X] = -6000
+	# (holding a stone as they go out: it must go back in play, 2026-11-27)
+	var stn: PackedInt32Array = s.stones[0]
+	stn[D.G_STATE] = D.GS_HELD; stn[D.G_OWNER] = 0; a[D.F_STONES] = 1
 	for i in Sim.HELP_TICKS + 120: Sim.step(s, none)
-	var out: bool = a[D.F_STATE] == D.S_KO
+	var out: bool = a[D.F_STATE] == D.S_KO and a[D.F_STONES] == 0 and stn[D.G_STATE] != D.GS_HELD
 	# free-for-all: straight out
 	var s2 := Sim.new_match([0, 1, 1, 0], 341, 2)
 	var b: PackedInt32Array = s2.fighters[0]

@@ -167,7 +167,12 @@ static func is_ready(cid: int, with_pc := true) -> bool:
 	return true
 
 static func _scene(path: String) -> PackedScene:
-	if _scene_cache.has(path): return _scene_cache[path]
+	if _scene_cache.has(path):
+		# (used again: to the back of the line, so the models in use are the last to go. It was first in, first out:
+		# with all 26 model files seen, the oldest went even if it was P1's fighter, and was read from disk again)
+		_scene_order.erase(path)
+		_scene_order.append(path)
+		return _scene_cache[path]
 	var ps: PackedScene = null
 	var st := ResourceLoader.load_threaded_get_status(path)
 	if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
@@ -676,6 +681,10 @@ func pose(f: PackedInt32Array, alpha: float, t: float) -> void:
 				clip = "throw"; time = clip_len["throw"] * 0.27
 		D.S_GRABBED:
 			clip = "hit"; time = clip_len.get("hit", 1.0) * 0.4
+		D.S_MAGNET:
+			# stuck up on a crane's magnet: the jump's arms-up pose, legs dangling, a little helpless wobble
+			clip = "jump"; time = clip_len.get("jump", 1.0) * (0.42 + 0.02 * sin(fr * 0.35))
+			tilt_z = 0.08 * sin(fr * 0.2)
 		D.S_PCHANGE_IN:
 			clip = "idle"; spin = fr * 0.3
 			if have.has("taunt"):

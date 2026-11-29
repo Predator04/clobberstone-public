@@ -6,7 +6,24 @@ extends Node3D
 var shake := 0.0
 var _spark_mat: StandardMaterial3D
 var _ring_mat: StandardMaterial3D
-var _pool: Array = []        # reusable burst nodes
+## Shared meshes and a cap on live lights (2026-11-27): a burst used to build a 64 x 32 sphere and a light of its own
+## every time, and Sudden Death's meteors, a Power Drive's bolts and rockets call it 20-70 times a second: thousands of
+## vertices generated and uploaded a second and dozens of lights at once on a handheld.
+const MAX_LIGHTS := 8
+var _lights := 0
+var _sphere: SphereMesh = null
+var _torus: TorusMesh = null
+
+func _add_light(root: Node3D, color: Color, energy: float, rng: float) -> OmniLight3D:
+	if _lights >= MAX_LIGHTS: return null
+	var light := OmniLight3D.new()
+	light.light_color = color
+	light.light_energy = energy
+	light.omni_range = rng
+	root.add_child(light)
+	_lights += 1
+	light.tree_exiting.connect(func(): _lights -= 1)
+	return light
 
 func _ready() -> void:
 	_spark_mat = StandardMaterial3D.new()
@@ -32,6 +49,16 @@ func _ready() -> void:
 	_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_sphere = SphereMesh.new()
+	_sphere.radius = 1.0
+	_sphere.height = 2.0
+	_sphere.radial_segments = 20
+	_sphere.rings = 10
+	_torus = TorusMesh.new()
+	_torus.inner_radius = 0.9
+	_torus.outer_radius = 1.0
+	_torus.rings = 32
+	_torus.ring_segments = 6
 
 ## A hit landed at pos. power ~ damage dealt (0..300).
 func impact(pos: Vector3, power: float, color := Color(1.0, 0.85, 0.5)) -> void:
@@ -69,11 +96,7 @@ func impact(pos: Vector3, power: float, color := Color(1.0, 0.85, 0.5)) -> void:
 	p.emitting = true
 	# shockwave ring facing the camera
 	var ring := MeshInstance3D.new()
-	var tor := TorusMesh.new()
-	tor.inner_radius = 0.9
-	tor.outer_radius = 1.0
-	tor.rings = 32
-	ring.mesh = tor
+	ring.mesh = _torus
 	var rm := _ring_mat.duplicate() as StandardMaterial3D
 	rm.albedo_color = Color(color, color.a * (1.0 if fk >= 1.0 else 0.5))
 	ring.material_override = rm
@@ -81,15 +104,11 @@ func impact(pos: Vector3, power: float, color := Color(1.0, 0.85, 0.5)) -> void:
 	ring.scale = Vector3.ONE * 0.2
 	root.add_child(ring)
 	# brief light pop
-	var light := OmniLight3D.new()
-	light.light_color = color
-	light.light_energy = 3.0 * k * fk
-	light.omni_range = 3.0 + 2.0 * k
-	root.add_child(light)
+	var light := _add_light(root, color, 3.0 * k * fk, 3.0 + 2.0 * k)
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(ring, "scale", Vector3.ONE * (0.7 + 0.6 * k), 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(rm, "albedo_color:a", 0.0, 0.22)
-	tw.tween_property(light, "light_energy", 0.0, 0.18)
+	if light != null: tw.tween_property(light, "light_energy", 0.0, 0.18)
 	tw.chain().tween_interval(0.6)
 	tw.chain().tween_callback(root.queue_free)
 
@@ -102,25 +121,18 @@ func burst(pos: Vector3, color: Color, size := 2.0) -> void:
 	root.position = pos
 	add_child(root)
 	var sph := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 1.0
-	sm.height = 2.0
-	sph.mesh = sm
+	sph.mesh = _sphere
 	var m := _ring_mat.duplicate() as StandardMaterial3D
 	m.albedo_color = Color(color.r, color.g, color.b, 0.55 * (0.45 if calm else 1.0))
 	sph.material_override = m
 	sph.scale = Vector3.ONE * 0.3
 	root.add_child(sph)
-	var light := OmniLight3D.new()
-	light.light_color = color
-	light.light_energy = 8.0 * fk
-	light.omni_range = 6.0 * size
-	root.add_child(light)
+	var light := _add_light(root, color, 8.0 * fk, 6.0 * size)
 	var tw := create_tween().set_parallel(true)
 	var slow := 1.8 if calm else 1.0
 	tw.tween_property(sph, "scale", Vector3.ONE * size, 0.35 * slow).set_trans(Tween.TRANS_EXPO if not calm else Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	tw.tween_property(m, "albedo_color:a", 0.0, 0.45 * slow)
-	tw.tween_property(light, "light_energy", 0.0, 0.5 * slow)
+	if light != null: tw.tween_property(light, "light_energy", 0.0, 0.5 * slow)
 	tw.chain().tween_callback(root.queue_free)
 
 func shake_offset(delta: float) -> Vector3:

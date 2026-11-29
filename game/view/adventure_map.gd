@@ -708,7 +708,7 @@ func _message(title: String, text: String, then: Callable, icon := -1, label := 
 
 ## A new run's first screen: one of three starting kits (drawn from the seed), the two acts ahead, and Heroic
 ## Journey (opens after the first clear; until then it's shown locked, with how to open it).
-func _start_panel() -> void:
+func _start_panel(focus_i := 0) -> void:
 	var unlocked := Progress.adv_unlocked() if counts else true
 	var bs: Array = []
 	for id in adv.start_offer(unlocked):
@@ -719,13 +719,14 @@ func _start_panel() -> void:
 			show_map()
 		var kpic: Texture2D = relic_pic(str(kd[3][0])) if not (kd[3] as Array).is_empty() else (item_pic(int(kd[4][0])) if not (kd[4] as Array).is_empty() else null)
 		bs.append([tr(str(kd[1])), take, tr(str(kd[2])), true, kpic])
+	var heroic_i := bs.size()
 	var toggle := func() -> void:
 		adv.set_heroic(not adv.heroic)
-		_start_panel()
+		_start_panel(heroic_i)   # (the focus stays on HEROIC: it went to the first kit, so a second A started the run)
 	var htip := tr("Tougher CPUs, one heart less, and half as much score again at the end.") if unlocked else tr("Finish an Adventure to open Heroic Journeys (and two more starting kits).")
 	bs.append([tr("HEROIC JOURNEY: %s") % (tr("ON") if adv.heroic else tr("OFF")), toggle, htip, unlocked])
 	var body := tr("This journey: %s, then %s.") % [tr(adv.theme_name(0)), tr(adv.theme_name(1))] + "\n" + tr("Choose how you set off:")
-	_open_panel("SET OFF", body, bs, Callable(), Adventure.N_TREASURE, 0)
+	_open_panel("SET OFF", body, bs, Callable(), Adventure.N_TREASURE, focus_i)
 
 # ------------------------------------------------------------------ choosing a node
 

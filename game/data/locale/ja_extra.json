@@ -140,5 +140,13 @@
  "▶ PLAYBACK %.1f s  (pause menu: stop)": "▶ 再生 %.1f 秒  （ポーズメニュー：停止）",
  "You are driving the dummy (pause menu: back)": "ダミーを操作中（ポーズメニュー：戻る）",
  "Pause menu: drive the dummy, record, play, reset, hide this": "ポーズメニュー：ダミー操作・録画・再生・リセット・この表示を隠す",
- "Keyboard shortcuts: F2 info, F4 record, F6 playback, F7 / F8 reset": "キーボードのショートカット：F2 情報、F4 録画、F6 再生、F7 / F8 リセット"
+ "Keyboard shortcuts: F2 info, F4 record, F6 playback, F7 / F8 reset": "キーボードのショートカット：F2 情報、F4 録画、F6 再生、F7 / F8 リセット",
+ "CHANGE FIGHTER": "ファイター変更",
+ "D-pad / stick: choose      A: select      B: back": "十字キー / スティック：選ぶ      A：決定      B：戻る",
+ "TILT!  NEW GAME IN %d": "ティルト！  %d秒後にニューゲーム",
+ "THE FURNACE IS BURSTING!  GET UP HIGH!   %d": "炉が噴き出すぞ！  高い所へ！   %d",
+ "GHOSTS ON": "ゴースト：オン",
+ "no stones": "ストーンなし",
+ "sidestep": "サイドステップ",
+ "Change how a round is won": "ラウンドの勝ち方を変える"
 }

@@ -68,7 +68,10 @@ enum {
 	S_PCHANGE_IN, S_KO,
 	S_POLE,             # swinging around a pole
 	S_HELP,             # team play: out of life, calling for a partner's rescue
-	S_HANG              # hanging from the underside of a walkway (hand over hand with the stick)
+	S_HANG,             # hanging from the underside of a walkway (hand over hand with the stick)
+	S_ZIP,              # riding a zip line (stage object OBJ_ZIP): F_POLE = its object index, F_PANG = mm along it, F_PDIR = +1 / -1
+	S_MAGNET            # held up by a crane's magnet (stage object OBJ_CRANE) or shut in a clam (OBJ_CLAM): F_POLE = its object
+	                    # index; placed by it, no control
 }
 
 # ---- Stones (3 Clobberstones) ----
@@ -79,6 +82,38 @@ const STONE_COUNT := 3
 # ---- Items ----
 enum { I_KIND, I_STATE, I_OWNER, I_X, I_Y, I_Z, I_VX, I_VY, I_VZ, I_TIMER, I_USES, I_HP, I_SIZE }   # I_HP: hits left on breakable cargo
 enum { IS_NONE, IS_GROUND, IS_HELD, IS_FLYING }
+
+# ---- Interactive stage objects (SimState.objs: O_SIZE ints per object, in the order of the phase layout's "objs") ----
+# O_KIND     OBJ_* below
+# O_STATE    SWITCH 0 off / 1 on; BRIDGE 0 whole / 1 broken; PAD 1 while it can launch (its periodic window); ZIP 0;
+#            DOOR 0 shut / 1 open (its platform gone) / 2 about to open (the warning; still shut);
+#            CRANE its magnet's mode (Stage.CR_*: parked, hunting, charging, lifting, carrying, resting, missed);
+#            TANK 0 whole / 1 burst (empty glass, refilling); CLAM its mode (Stage.CL_*, from the clock: shut, opening,
+#            open, warning, snapping)
+# O_HP       BRIDGE / TANK hits left before it breaks / bursts; CRANE the magnet's x (mm) (others 0)
+# O_TIMER    SWITCH / PAD cooldown ticks; BRIDGE ticks until it is rebuilt (while broken); DOOR ticks left of its
+#            warning / of being open; CRANE ticks spent in the current mode; TANK ticks until it is refilled (while
+#            burst); CLAM ticks left of holding whoever it caught (0: nobody)
+# O_OWNER    seat that last toggled / struck / was launched by / grabbed it (-1 nobody yet); DOOR: who threw its switch;
+#            CRANE the seat the magnet is after (-1 none: its operator is its switch's O_OWNER); TANK who last cracked it;
+#            CLAM how many it caught at its last snap
+# O_A        per kind: BRIDGE / DOOR / TANK / CLAM its platform index in "plats"; ZIP its length in mm (those fixed for
+#            the round); CRANE the magnet's z (mm); others 0
+# O_LAST     SimState.frame of its last event (switch toggled, bridge broke or was rebuilt, pad launched, zip grabbed,
+#            door began its warning / opened / shut, crane's magnet changed mode, tank burst or was refilled, clam
+#            snapped shut); -1 none
+enum { O_KIND, O_STATE, O_HP, O_TIMER, O_OWNER, O_A, O_LAST, O_SIZE }
+const OBJ_SWITCH := 1
+const OBJ_BRIDGE := 2
+const OBJ_PAD := 3
+const OBJ_ZIP := 4
+const OBJ_DOOR := 5
+const OBJ_CRANE := 6
+const OBJ_TANK := 7
+const OBJ_CLAM := 8
+const OBJ_BUMPER := 9   # (2026-11-28, Clawtrap Arcade) O_HP: each seat's ticks left before it can bounce them again (7
+						 #   bits a seat); O_OWNER: the seat it last bounced (-1 a loose thing); O_LAST: the frame of that
+						 #   bounce
 
 # ---- Hit result flags ----
 const HF_KNOCKDOWN := 1

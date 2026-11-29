@@ -33,6 +33,7 @@ func _run() -> void:
 	var had := FileAccess.get_file_as_string(Bench.RESULTS) if FileAccess.file_exists(Bench.RESULTS) else ""
 	GameConfig.load_settings()
 	GameConfig.SETTINGS = SCRATCH   # (BENCHMARK saves the settings before it starts: not over the player's own file)
+	GameConfig.rules_items = 0      # (ITEMS: OFF, to see the benchmark's own --items=2 is not left behind)
 	GameConfig.menu_return = "graphics"
 	change_scene_to_file("res://view/menu.tscn")
 	for k in 20: await process_frame
@@ -86,6 +87,7 @@ func _run() -> void:
 	var back: Node = current_scene
 	_check(back != null and back.get("screen") != null and int(back.get("screen")) == int(back.get("SCR_GFX")), "a key press goes back to GRAPHICS SETTINGS")
 	_check(Engine.time_scale == 1.0 and GameConfig.args.is_empty(), "and leaves nothing of the fight behind")
+	_check(GameConfig.rules_items == 0, "the ITEMS rule is what it was before (%d)" % GameConfig.rules_items)
 	_end(had)
 
 func _end(had: String) -> void:

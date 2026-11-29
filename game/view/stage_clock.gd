@@ -5,6 +5,7 @@
 ## At midnight (Stage.PH_MIDNIGHT, from 90 s with hazards on) night falls over five seconds (_set_night), four hour
 ## stones rise out of the dial at XII, III, VI and IX (_hour_stones: their tops lie flush in the cobbles before) and
 ## the hand keeps the quicker timetable Stage.hand_times gives.
+## (2026-11-28) The bell in its frame south-east of the plinth (_bell; Stage.bell_state), street-lamp models on the poles.
 ## Reuses the Skyhook helpers (sky, materials, lamp posts, balconies, hatches, pole fading).
 ## Cobble and sandstone textures come from tools/make_cobbles.py (procedural).
 class_name StageClock
@@ -26,6 +27,20 @@ var hour_stones: Array = []   # [platform (PH_MIDNIGHT riser), Node3D whose orig
 var front_mats: Array = []    # the painted house fronts (their windows glow a little more at night)
 var _night := -1.0            # how far night has fallen, 0..1 (last applied)
 var _day := {}                # the daytime values night is mixed from (read the first time, after CartoonLook)
+# The square's bell (2026-11-28; Stage.bell_state): built by this class's build() only (Arcade, Frostpeak, the galleon
+# and the Depot are built on this class with their own build() and update_phase()). bl_*: names no subclass uses.
+var bl_toys := false
+var bl_swing: Node3D          # the bell itself (cut off the frame model), swinging on the beam
+var bl_wave: MeshInstance3D   # the shockwave: a glowing band running out over the cobbles ...
+var bl_wall: MeshInstance3D   # ... and a shimmering wall over it
+var bl_wave_mat: StandardMaterial3D
+var bl_wall_mat: ShaderMaterial
+var bl_reach: MeshInstance3D  # the shockwave's reach, a ring on the cobbles while it winds up
+var bl_reach_mat: StandardMaterial3D
+var bl_dust: CPUParticles3D
+var bl_ready: MeshInstance3D  # round the frame while it can be rung
+var bl_flash: OmniLight3D
+var bl_ang := 0.0
 
 ## Textures for this stage live in their own folder; anything else falls back to the Skyhook set.
 func _tex(name: String) -> Texture2D:
@@ -44,12 +59,169 @@ func build() -> void:
 	_square(half)
 	_clock_face()
 	_surroundings(half)
-	_poles(lay["poles"])
-	_clock_platforms(lay["plats"])
+	_poles(lay["poles"], "clock_lamp", LAMP_H)   # (2026-11-28: the square's own street lamps)
+	_clock_platforms(lay["plats"].slice(0, Stage.CLOCK_BELL_PLAT))   # (the bell's frame: the model, below)
 	_hour_stones()
 	_hatches(lay.get("hatches", []))
 	_hand()
+	_bell(lay["objs"][Stage.CLOCK_BELL])
+	bl_toys = true
 	cur = self
+
+const LAMP_H := 6.2            # the street lamp model on the poles (its own proportions)
+
+# ------------------------------------------------------------------- the bell (2026-11-28)
+## The bell in its timber frame (PropModels "clock_bell", fitted to the frame's block, Stage.CLOCK_BELL_PLAT: its beam
+## is the block's top), the bell itself cut off the model at load so it can swing on the beam. A green ring round it on
+## the cobbles while it can be rung. Hit: it swings back and forth harder and harder (its reach shows as a ring on the
+## cobbles), then rings: a flash, a glowing band and a shimmering wall run out to its reach, dust thrown up; it hums
+## on, swinging less and less.
+func _bell(e: Dictionary) -> void:
+	var p: Array = Stage.LAYOUTS[Stage.PH_CLOCK]["plats"][Stage.CLOCK_BELL_PLAT]
+	var c := FighterView.sim_to_world((p[0] + p[1]) / 2, 0, (p[2] + p[3]) / 2)
+	var w: float = (p[1] - p[0]) / 1000.0
+	var d: float = (p[3] - p[2]) / 1000.0
+	var top: float = p[4] / 1000.0
+	var root := Node3D.new()
+	root.position = c
+	cur.add_child(root)
+	bl_swing = Node3D.new()
+	if PropModels.has("clock_bell"):
+		var m := PropModels.fit("clock_bell", Vector3(w, top, d))
+		root.add_child(m)
+		var cut := _split_model(m, func(f: Vector3) -> bool:
+			var dx := absf(f.x - 0.5)
+			if f.y >= 0.42 and f.y <= 0.88: return dx < (0.2 if f.y > 0.78 else 0.26)
+			return f.y > 0.13 and f.y < 0.42 and dx < 0.07)
+		if not cut.is_empty():
+			var hi: Vector3 = cut[2]
+			var lo: Vector3 = cut[1]
+			var piv := Vector3((lo.x + hi.x) / 2, hi.y, (lo.z + hi.z) / 2)
+			bl_swing.position = piv
+			var bell: MeshInstance3D = cut[0]
+			bell.transform = Transform3D(Basis.IDENTITY, -piv) * bell.transform
+			bl_swing.add_child(bell)
+		root.add_child(bl_swing)
+	else:
+		var slab := _pbr("slab", "slab", 2.4, 0.0)
+		var wood := _plain("bl_wood", Color(0.62, 0.38, 0.18), 0.0, 0.8)
+		var brass := _pbr("brass", "brass", 1.2, 0.85)
+		_box(Vector3(w, 0.3, d), c + Vector3(0, 0.15, 0), slab)
+		for sx in [-1.0, 1.0]: _box(Vector3(0.25, top - 0.3, 0.3), c + Vector3(sx * (w / 2 - 0.2), 0.3 + (top - 0.3) / 2, 0), wood)
+		_box(Vector3(w, 0.25, 0.35), c + Vector3(0, top - 0.12, 0), wood)
+		bl_swing.position = Vector3(0, top - 0.3, 0)
+		root.add_child(bl_swing)
+		_cyl(0.35, 0.75, 1.2, Vector3(0, -0.75, 0), brass, Vector3.ZERO, 20, bl_swing)
+	# the shockwave: a band on the cobbles and a wall over it (both scaled out to the wave's radius)
+	var at := FighterView.sim_to_world(Stage.BELL_AT[0], 0, Stage.BELL_AT[1])
+	bl_wave_mat = _dk_glow(Color(1.0, 0.85, 0.45), 2.2, 0.8)
+	bl_wave = MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.86; tor.outer_radius = 1.0; tor.rings = 64
+	bl_wave.mesh = tor
+	bl_wave.material_override = bl_wave_mat
+	bl_wave.position = at + Vector3(0, 0.04, 0)
+	bl_wave.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bl_wave.visible = false
+	cur.add_child(bl_wave)
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, blend_add;
+uniform float a = 1.0;
+void fragment() {
+	float v = 1.0 - UV.y;
+	float shimmer = 0.75 + 0.25 * sin(UV.x * 120.0 + TIME * 20.0);
+	ALBEDO = vec3(1.0, 0.85, 0.5) * a * pow(v, 1.6) * shimmer;
+}"""
+	bl_wall_mat = ShaderMaterial.new()
+	bl_wall_mat.shader = sh
+	bl_wall_mat.set_meta("painted", true)
+	bl_wall = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.0; cm.bottom_radius = 1.0; cm.height = 1.0; cm.radial_segments = 64
+	cm.cap_top = false; cm.cap_bottom = false
+	bl_wall.mesh = cm
+	bl_wall.material_override = bl_wall_mat
+	bl_wall.position = at + Vector3(0, 0.45, 0)
+	bl_wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bl_wall.visible = false
+	cur.add_child(bl_wall)
+	bl_reach_mat = _dk_glow(Color(1.0, 0.55, 0.15), 2.4, 0.7)
+	bl_reach = _dk_ring(Stage.BELL_R / 1000.0, 0.3, bl_reach_mat)
+	bl_reach.position = at + Vector3(0, 0.03, 0)
+	bl_reach.visible = false
+	bl_ready = _dk_ring(maxf(w, d) / 2 + 0.45, 0.12, _dk_glow(Color(0.35, 1.0, 0.45), 2.0, 0.7))
+	bl_ready.position = at + Vector3(0, 0.03, 0)
+	bl_dust = CPUParticles3D.new()
+	bl_dust.position = at + Vector3(0, 0.1, 0)
+	bl_dust.emitting = false
+	bl_dust.one_shot = true
+	bl_dust.explosiveness = 0.9
+	bl_dust.amount = 90
+	bl_dust.lifetime = 0.9
+	bl_dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	bl_dust.emission_ring_axis = Vector3.UP
+	bl_dust.emission_ring_radius = 1.6
+	bl_dust.emission_ring_inner_radius = 1.2
+	bl_dust.emission_ring_height = 0.05
+	bl_dust.direction = Vector3(0, 0.5, 0)
+	bl_dust.spread = 80.0
+	bl_dust.initial_velocity_min = 3.0
+	bl_dust.initial_velocity_max = 6.0
+	bl_dust.gravity = Vector3(0, -6.0, 0)
+	bl_dust.scale_amount_min = 1.0
+	bl_dust.scale_amount_max = 2.0
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.25, 0.25)
+	var dm := StandardMaterial3D.new()
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	dm.vertex_color_use_as_albedo = true
+	dm.set_meta("painted", true)
+	qm.material = dm
+	bl_dust.mesh = qm
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.95, 0.88, 0.7, 0.8))
+	ramp.set_color(1, Color(0.8, 0.75, 0.65, 0.0))
+	bl_dust.color_ramp = ramp
+	cur.add_child(bl_dust)
+	bl_flash = OmniLight3D.new()
+	bl_flash.light_color = Color(1.0, 0.85, 0.5)
+	bl_flash.light_energy = 0.0
+	bl_flash.omni_range = 9.0
+	bl_flash.position = at + Vector3(0, top - 0.8, 0)
+	cur.add_child(bl_flash)
+
+## The bell each frame: the swing (winding up, the strike, humming down), its reach while it winds up, the shockwave
+## running out, the flash and the dust, the ready ring.
+func _bl_update(s: SimState, delta: float) -> void:
+	var st := Stage.bell_state(s)
+	var ago := Stage.bell_ago(s)
+	var amp := 0.0
+	match st:
+		1: amp = 0.12 + 0.4 * float(ago) / Stage.BELL_WIND
+		2: amp = 0.55
+		3: amp = 0.5 * (1.0 - float(ago - Stage.BELL_WIND - Stage.BELL_WAVE) / Stage.BELL_HUM)
+	var ang := sin(float(maxi(ago, 0)) / 60.0 * TAU * 1.6) * amp if st > 0 else 0.0
+	bl_ang = move_toward(bl_ang, ang, delta * 8.0)
+	if bl_swing != null: bl_swing.rotation.x = bl_ang
+	var u := ago - Stage.BELL_WIND
+	var ringing := st == 2 or (st == 3 and u < Stage.BELL_WAVE + 12)
+	bl_wave.visible = ringing
+	bl_wall.visible = ringing
+	if ringing:
+		var r := maxf(Stage.bell_radius_at(mini(u, Stage.BELL_WAVE - 1)) / 1000.0, 0.3)
+		var fade := 1.0 if u < Stage.BELL_WAVE else 1.0 - float(u - Stage.BELL_WAVE) / 12.0
+		bl_wave.scale = Vector3(r, 0.08, r)
+		bl_wave_mat.albedo_color.a = 0.85 * fade
+		bl_wall.scale = Vector3(r, 0.9, r)
+		bl_wall_mat.set_shader_parameter("a", 0.9 * fade)
+	if st == 2 and u <= 1 and not bl_dust.emitting: bl_dust.restart()
+	bl_flash.light_energy = maxf(0.0, 6.0 * (1.0 - float(u) / 20.0)) if u >= 0 and u < 20 else 0.0
+	bl_reach.visible = st == 1
+	if st == 1: bl_reach_mat.albedo_color.a = 0.65 + 0.3 * sin(phase_t * 14.0)
+	bl_ready.visible = st == 0 and Sim.obj_field(s, Stage.CLOCK_BELL, D.O_TIMER) == 0 and not Boss.active(s)
 
 func _square(half: float) -> void:
 	var cobble := _pbr("cobble", "cobble", 3.2, 0.0)
@@ -528,8 +700,11 @@ func update_phase(s: SimState, delta: float) -> void:
 		ring = sin(float(s.stage_timer - Stage.MIDNIGHT_WARN_AT) / 60.0 * TAU) * 0.4
 	bell.rotation.x = ring
 	bell_light.light_energy = absf(ring) * 6.0
+	if bl_toys: _bl_update(s, delta)
 
 func shake(s: SimState) -> float:
+	var bu := Stage.bell_ago(s) - Stage.BELL_WIND
+	if bl_toys and bu >= 0 and bu < 16: return 0.1 * (1.0 - bu / 16.0)   # (the bell rings: the square shudders)
 	if s.hazards == 0: return 0.0
 	if s.stage_phase == Stage.PH_MIDNIGHT and s.stage_timer < Stage.RISE_TICKS: return 0.09   # the hour stones grinding up
 	var ht := Stage.hand_times(s)

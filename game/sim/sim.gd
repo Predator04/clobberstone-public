@@ -341,6 +341,26 @@ const CARGO_CONTENTS := [[IK_FOOD, 4], [IK_BOMB, 3], [IK_SWORD, 2], [IK_PISTOL, 
 ## F_HITMASK bit: this swing already struck some cargo. (Bits in use: 0-3 fighters, 7 Boss.HIT_BIT,
 ## 8-15 Mobs.HIT_BIT_BASE + soldier; 16 is free.)
 const CARGO_BIT := 1 << 16
+## F_HITMASK bit: this swing already struck the stage's interactive objects (switches, bridges: see Stage's header).
+## Kept through a multi-hit move's re-hit resets, so one swing flips a switch / chips a bridge once.
+const OBJ_BIT := 1 << 17
+## Interactive stage objects: defaults for entries that leave a key out (Stage's header has the schema).
+const SWITCH_R := 400
+const SWITCH_H := 1200
+const SWITCH_CD := 30
+const BRIDGE_HP := 3
+const BRIDGE_REBUILD := 600
+const BRIDGE_ABOVE := 900
+const BRIDGE_BELOW := 400
+const PAD_VY := 300
+const PAD_CD := 60
+const PAD_SLACK := 60             # feet within this of the pad's surface count as standing on it
+const PAD_STATES := [D.S_IDLE, D.S_RUN, D.S_JUMPSQUAT, D.S_LAND, D.S_ATTACK]
+const ZIP_SPEED := 60
+const ZIP_REACH := 500            # hands (feet + hurt height + 200) this close to the cable grab it
+const ZIP_HOLD_MIN := 6           # ticks on the line before Jump / Down / Attack let go
+const ZIP_HOP_Q := 2048           # Jump off the line: this much of the fighter's jump (x0.5)
+const ZIP_END := 150              # can't grab within this of the lower end
 const ITEM_KIND_COUNT := 5   # spawnable kinds: crate, bomb, sword, pistol, food (food maps to IK_FOOD)
 
 const ITEM_MOVE_BASE := 1000
@@ -498,6 +518,7 @@ static func _setup_round(s: SimState) -> void:
 	s.stage_timer = 0
 	s.fight_timer = 0
 	s.start_t = 0
+	_place_objs(s)
 	_party_reset(s)   # (after the stage is back in its first phase: the hill's first spot is checked against it)
 	var starts: Array = Stage.layout(s).get("starts", [[-5500, -5500, 512], [5500, 5500, 2560], [5500, -5500, 3584], [-5500, 5500, 1536]])
 	for p in D.MAX_PLAYERS:
@@ -512,6 +533,7 @@ static func _setup_round(s: SimState) -> void:
 			f[D.F_X] = starts[p][0]
 			f[D.F_Z] = starts[p][1]
 			f[D.F_FACE] = starts[p][2]
+			if starts[p].size() > 3: f[D.F_Y] = starts[p][3]   # (a start up on a raised floor: Hollowmoor Manor's hall)
 			f[D.F_HP] = def["hp"]
 			f[D.F_GROUNDED] = 1
 		f[D.F_STATE] = D.S_IDLE
@@ -643,9 +665,17 @@ static func _fighter_think(s: SimState, p: int, f: PackedInt32Array, inp: int) -
 		if f[D.F_PC] > 0 and f[D.F_STATE] != D.S_KO: f[D.F_POW] = mini(f[D.F_POW] + CLOBBER_REFILL, POW_MAX)
 		elif f[D.F_PC] == 0 and f[D.F_HP] > 0 and f[D.F_STATE] in [D.S_IDLE, D.S_RUN]: _begin_power_change(s, p, f)
 	elif f[D.F_PC] > 0 and f[D.F_STATE] != D.S_PCHANGE_IN and f[D.F_STATE] != D.S_KO:
-		f[D.F_POW] -= 1
+		# (not below 1 while a Clobber Burst is under way: it was paid for, so it lands at Clobber Mode's size and
+		# strength, and the mode ends right after it, as _try_fusion intends; it used to run out mid-Burst)
+		if not (f[D.F_POW] <= 1 and f[D.F_STATE] == D.S_ATTACK and f[D.F_MOVE] >= 0 and f[D.F_MOVE] < ITEM_MOVE_BASE and (int(_move_def(f)["mk"]) & FighterDB.MK_FUSION)):
+			f[D.F_POW] -= 1
 		if f[D.F_POW] <= 0: _end_power_change(s, p, f)
 
+	# a zip rider who left the line some other way than letting go / being knocked off (a Clobber Mode starting on a
+	# stone picked up on the way, a throw, the round's end...) keeps no stale line in F_POLE (only on stages with one,
+	# so every other stage's runs are as they were)
+	# (Scrapjaw Yard's magnet too: one let go of some other way keeps no stale magnet in F_POLE)
+	if f[D.F_POLE] >= 0 and f[D.F_STATE] != D.S_POLE and f[D.F_STATE] != D.S_ZIP and f[D.F_STATE] != D.S_MAGNET and Stage.has_rider(s): f[D.F_POLE] = -1
 	f[D.F_SFRAME] += 1
 	var st := f[D.F_STATE]
 	match st:
@@ -694,8 +724,8 @@ static func _fighter_think(s: SimState, p: int, f: PackedInt32Array, inp: int) -
 				f[D.F_COMBO] = 0
 				_set_state(f, D.S_IDLE if f[D.F_GROUNDED] == 1 else D.S_AIR)
 		D.S_LAUNCHED:
-			if not Stage.has_floor(s) and f[D.F_SFRAME] > 45:
-				_set_state(f, D.S_AIR)   # recover in mid-air while skydiving
+			if not Stage.has_floor(s) and f[D.F_SFRAME] > 45 and f[D.F_HP] > 0:
+				_set_state(f, D.S_AIR)   # recover in mid-air while skydiving (not with no life left: knocked out, they fall to the deck and go down there; 2026-11-27, they used to fight on at 0)
 				f[D.F_JUGGLE] = 0
 			elif f[D.F_GROUNDED] == 1 and f[D.F_SFRAME] > 2:
 				_set_state(f, D.S_DOWN)
@@ -746,10 +776,16 @@ static func _fighter_think(s: SimState, p: int, f: PackedInt32Array, inp: int) -
 			_pole_tick(s, p, f, def, inp)
 		D.S_HANG:
 			_hang_tick(s, p, f, def, inp)
+		D.S_ZIP:
+			_zip_tick(s, p, f, def, inp)
+		D.S_MAGNET:
+			_magnet_held(s, f)
 		D.S_HELP:
 			_friction(f, 40)
 			f[D.F_INVULN] = 2
-			if f[D.F_SFRAME] >= HELP_TICKS or not _partner_standing(s, p): _set_state(f, D.S_KO)
+			if f[D.F_SFRAME] >= HELP_TICKS or not _partner_standing(s, p):
+				_drop_stone(s, p, f, true)   # (going out with stones: they go back in play, or nobody could transform for the rest of the round)
+				_set_state(f, D.S_KO)
 
 static func _set_state(f: PackedInt32Array, st: int) -> void:
 	f[D.F_STATE] = st
@@ -794,6 +830,7 @@ static func _stick_move(s: SimState, f: PackedInt32Array, def: Dictionary, inp: 
 	elif f[D.F_BUFF] == 7: spd = spd * PIE_SLOW_Q >> 12   # creamed
 	if heavy: spd = spd * HEAVY_CARRY_Q12 >> 12
 	if s.mutators & MUT_TURBO: spd = spd * TURBO_Q >> 12
+	if s.stage_phase == Stage.PH_AQUA and f[D.F_GROUNDED] == 1 and Stage.wading(s, f[D.F_Y]): spd = spd * Stage.WADE_RUN_Q >> 12   # (the flooded aquarium)
 	if ice:
 		# on ice you build up speed and can't turn on a dime
 		if walking: spd = def["run_speed"]
@@ -1095,6 +1132,8 @@ static func _air_control(s: SimState, p: int, f: PackedInt32Array, def: Dictiona
 		return
 	if (f[D.F_BUFFER] & D.IN_ACTION) and f[D.F_ITEM] < 0 and _try_catch(s, p, f):
 		return
+	if (f[D.F_BUFFER] & D.IN_ACTION) and f[D.F_ITEM] < 0 and not s.objs.is_empty() and _try_zip(s, p, f, def):
+		return
 	if (f[D.F_BUFFER] & D.IN_ACTION) and f[D.F_ITEM] < 0 and _try_hang(s, f, def):
 		return
 	if (f[D.F_BUFFER] & D.IN_ACTION) and f[D.F_ITEM] < 0 and _try_wall_action(s, p, f, def, inp, false, D.IN_ACTION):
@@ -1226,8 +1265,11 @@ static func _pickup_target(s: SimState, f: PackedInt32Array, def: Dictionary) ->
 
 ## The walkway (a platform you can walk under) whose underside is at height y_top over (x, z), or [].
 static func _ceiling_at(s: SimState, x: int, z: int, hands: int, reach: int) -> Array:
-	for pl in Stage.layout(s)["plats"]:
-		if pl[5] != 0: continue   # only walkways you can stand under
+	var bm := 0 if s.objs.is_empty() else Stage.broken_mask(s)   # (a broken bridge has no underside to hang from)
+	var plats: Array = Stage.layout(s)["plats"]
+	for k in plats.size():
+		var pl: Array = plats[k]
+		if pl[5] != 0 or bm & (1 << k): continue   # only walkways you can stand under
 		var top: int = Stage.top_of(s, pl)
 		if hands < top - reach or hands > top + reach: continue
 		if x < pl[0] + 150 or x > pl[1] - 150 or z < pl[2] + 150 or z > pl[3] - 150: continue
@@ -1516,7 +1558,7 @@ static func _attack_tick(s: SimState, p: int, f: PackedInt32Array, def: Dictiona
 		f[D.F_VY] = m["rise"]
 		f[D.F_GROUNDED] = 0
 	# Multi-hit moves can re-hit every 6 frames
-	if m["multi"] and fr % 6 == 0: f[D.F_HITMASK] = 0
+	if m["multi"] and fr % 6 == 0: f[D.F_HITMASK] &= OBJ_BIT   # (stage objects: once per swing)
 	# One-shot effects on the first active frame
 	if is_item and fr == m["startup"]:
 		match m["name"]:
@@ -1851,13 +1893,16 @@ static func _fighter_physics(s: SimState, p: int, f: PackedInt32Array) -> void:
 	if st == D.S_GRABBED:
 		_wall_clamp(s, f)   # placed by the grabber, not moved here: still never inside a wall, pole or block
 		return
-	if st == D.S_POLE or st == D.S_HANG: return
+	if st == D.S_POLE or st == D.S_HANG or st == D.S_ZIP or st == D.S_MAGNET: return
 	if f[D.F_GHOST] > 0: return   # a ghost floats where _ghost_tick puts it
 	var floor_on := Stage.has_floor(s)
 	if f[D.F_GROUNDED] == 0:
 		if floor_on:
 			# LOW GRAVITY floats jumps and falls; a fighter knocked flying keeps normal gravity (launches stay in shot)
-			f[D.F_VY] -= def["gravity"] if s.mutators & MUT_LOW_GRAVITY == 0 or st == D.S_LAUNCHED else maxi(int(def["gravity"]) * LOW_GRAV_Q >> 12, 1)
+			if s.stage_phase == Stage.PH_AQUA and st != D.S_LAUNCHED and Stage.floaty(s, f[D.F_Y]):   # (in the flooded aquarium's water, or just over it)
+				f[D.F_VY] -= maxi(int(def["gravity"]) * Stage.WADE_GRAV_Q >> 12, 1)
+			else:
+				f[D.F_VY] -= def["gravity"] if s.mutators & MUT_LOW_GRAVITY == 0 or st == D.S_LAUNCHED else maxi(int(def["gravity"]) * LOW_GRAV_Q >> 12, 1)
 			if f[D.F_VY] < -420: f[D.F_VY] = -420
 			# holding Jump with an umbrella: float down slowly
 			if f[D.F_VY] < UMBRELLA_FALL and (f[D.F_PREVIN] & D.IN_JUMP) and (st == D.S_AIR or st == D.S_ATTACK) and _holding(s, f, IK_UMBRELLA):
@@ -1868,7 +1913,7 @@ static func _fighter_physics(s: SimState, p: int, f: PackedInt32Array) -> void:
 	f[D.F_X] += f[D.F_VX]
 	f[D.F_Y] += f[D.F_VY]
 	f[D.F_Z] += f[D.F_VZ]
-	if f[D.F_GROUNDED] == 1 and f[D.F_Y] == 0 and Stage.floor_pushes(s):   # carried along by a conveyor belt or a wave
+	if f[D.F_GROUNDED] == 1 and (f[D.F_Y] == 0 or s.stage_phase == Stage.PH_RAIL or (s.stage_phase == Stage.PH_SHIP and Stage.heel_state(s) == 2)) and Stage.floor_pushes(s):   # carried along by a conveyor belt or a wave (a train's jolt, a ship's heel: on the roofs too)
 		var bp: Array = Stage.floor_push(s, f[D.F_X], f[D.F_Z])
 		f[D.F_X] += bp[0]
 		f[D.F_Z] += bp[1]
@@ -1910,6 +1955,7 @@ static func _fighter_physics(s: SimState, p: int, f: PackedInt32Array) -> void:
 		f[D.F_X] = xz[0]
 		f[D.F_Z] = xz[1]
 	_push_out_of_cargo(s, f, r)   # crates, barrels and chests lying around are solid too
+	if Stage.has_bumpers(s): _push_out_of_bumpers(f, r)   # (Clawtrap Arcade's round bumpers; before the walls, which win)
 	# skydiving: gentle fall, updraft keeps everyone in the fight band
 	if not floor_on:
 		if f[D.F_Y] < Stage.FALL_FLOOR_Y: f[D.F_VY] = maxi(f[D.F_VY] + 18, -10)
@@ -1953,13 +1999,14 @@ static func _on_walkway(s: SimState, f: PackedInt32Array) -> bool:
 static func _wall_clamp(s: SimState, f: PackedInt32Array) -> void:
 	var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
 	var st := f[D.F_STATE]
-	if st != D.S_HANG:
+	if st != D.S_HANG and st != D.S_ZIP and st != D.S_MAGNET:
 		if Stage.inside_solid(s, f[D.F_X], f[D.F_Y], f[D.F_Z], r):
 			var xz: Array = Stage.push_out_of_solids(s, f[D.F_X], f[D.F_Y], f[D.F_Z], r)
 			f[D.F_X] = xz[0]
 			f[D.F_Z] = xz[1]
 		_push_out_of_cargo(s, f, r)
-	if st != D.S_POLE:
+		if Stage.has_bumpers(s): _push_out_of_bumpers(f, r)
+	if st != D.S_POLE and st != D.S_ZIP and st != D.S_MAGNET:
 		var pxs := Stage.pole_xs(s)
 		var pzs := Stage.pole_zs(s)
 		for k in pxs.size():
@@ -1983,12 +2030,12 @@ static func _push_apart(s: SimState) -> void:
 	for a in n:
 		var fa: PackedInt32Array = s.fighters[a]
 		var sa := fa[D.F_STATE]
-		if fa[D.F_ACTIVE] == 0 or sa == D.S_KO or sa == D.S_GRABBED: continue
+		if fa[D.F_ACTIVE] == 0 or sa == D.S_KO or sa == D.S_GRABBED or sa == D.S_MAGNET: continue
 		var ra: int = FighterDB.hurt_r[fa[D.F_CHAR]]
 		for b in range(a + 1, n):
 			var fb: PackedInt32Array = s.fighters[b]
 			var sb := fb[D.F_STATE]
-			if fb[D.F_ACTIVE] == 0 or sb == D.S_KO or sb == D.S_GRABBED: continue
+			if fb[D.F_ACTIVE] == 0 or sb == D.S_KO or sb == D.S_GRABBED or sb == D.S_MAGNET: continue
 			if absi(fa[D.F_Y] - fb[D.F_Y]) > 1200: continue
 			var rb: int = FighterDB.hurt_r[fb[D.F_CHAR]]
 			var dx := fb[D.F_X] - fa[D.F_X]
@@ -2091,6 +2138,9 @@ static func _resolve_hits(s: SimState) -> void:
 			_open_chest(s, ci)
 			ci = _chest_at(s, hx, hy, hz, hr)
 		_hit_slot(s, a, hx, hy, hz, hr)
+		# ... and the stage's switches and breakable bridges (all it touches, once per swing)
+		if not s.objs.is_empty() and (att[D.F_HITMASK] & OBJ_BIT) == 0 and _hit_objs(s, a, hx, hy, hz, hr, 2 if m["damage"] >= 100 else 1):
+			att[D.F_HITMASK] |= OBJ_BIT
 		if (att[D.F_HITMASK] & CARGO_BIT) == 0:
 			var cg := _cargo_at(s, hx, hy, hz, hr)
 			if cg >= 0:
@@ -2161,7 +2211,7 @@ static func _scale_q(f: PackedInt32Array) -> int:
 ## GETUP_INVULN), or flying after being knocked back up JUGGLE_MAX times. Throws and the stage's own
 ## hazards decide for themselves.
 static func _untouchable(t: PackedInt32Array) -> bool:
-	if t[D.F_STATE] == D.S_DOWN: return true
+	if t[D.F_STATE] == D.S_DOWN or t[D.F_STATE] == D.S_MAGNET: return true   # (up on a crane's magnet: out of reach till it drops them)
 	return t[D.F_STATE] == D.S_LAUNCHED and t[D.F_JUGGLE] >= JUGGLE_MAX
 
 ## A fighter's own special (sp1, sp2...) or Power Fusion in progress. Item moves don't count, even
@@ -2217,8 +2267,11 @@ static func _apply_hit(s: SimState, a: int, att: PackedInt32Array, t: int, tgt: 
 	# ender hitstop (HITSTOP_ENDER / _FINISH): a multi-hit move gets it on its last hit only; a Clobber Burst always finishes
 	var last: bool = not m["multi"] or att[D.F_SFRAME] + 6 >= int(m["startup"]) + int(m["active"])
 	var ender := (2 if (int(m["mk"]) & FighterDB.MK_FUSION) else 1) if last else 0
+	var hp0 := tgt[D.F_HP]
 	_damage(s, a, att, t, tgt, dmg, m["hitstun"], m["kb_fwd"], m["kb_up"], m["flagbits"], dir, true, sw, ender)
-	if (int(m["mk"]) & FighterDB.MK_COOP) and tgt[D.F_PC] > 0 and tgt[D.F_STATE] != D.S_PCHANGE_IN:
+	# (only a co-op attack that got through: a shield's block or the tank's armour stops it, and used to end the
+	# target's Clobber Mode anyway)
+	if (int(m["mk"]) & FighterDB.MK_COOP) and tgt[D.F_PC] > 0 and tgt[D.F_STATE] != D.S_PCHANGE_IN and tgt[D.F_HP] < hp0:
 		_end_power_change(s, t, tgt)   # the co-op attack knocks someone out of their Power Change
 	# Frost Blade: light slashes freeze the target solid (the finisher shatters the ice and launches;
 	# a frozen target that gets hit thaws and can't be refrozen by that same hit)
@@ -2313,6 +2366,10 @@ static func _damage(s: SimState, a: int, att: PackedInt32Array, t: int, tgt: Pac
 		att[D.F_HITSTOP] = maxi(att[D.F_HITSTOP], stop)
 	var finish := (hp_before > 0 and tgt[D.F_HP] == 0) or ender == 2   # (ender 0: a multi-hit move's earlier hits: no knockdown bonus)
 	if finish: _ender_stop(tgt, att, swinging, stop + HITSTOP_FINISH)   # a KO blow / a Clobber Burst
+	if tgt[D.F_STATE] == D.S_ZIP:   # any blow that gets through knocks a rider off the zip line (armour or not)
+		tgt[D.F_POLE] = -1
+		tgt[D.F_POLECD] = POLE_COOLDOWN
+		if armored: _set_state(tgt, D.S_AIR)
 	if armored: return
 	# Release anyone this target was holding (in the hold, or mid-throw).
 	if tgt[D.F_GRAB] >= 0:
@@ -2688,7 +2745,7 @@ static func _burn(s: SimState, it: PackedInt32Array) -> void:
 	for t in s.fighters.size():
 		var f: PackedInt32Array = s.fighters[t]
 		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0: continue
-		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_GRABBED, D.S_POLE, D.S_PCHANGE_IN]: continue
+		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_PCHANGE_IN]: continue
 		if absi(f[D.F_Y] - it[D.I_Y]) > 400: continue
 		var dx := f[D.F_X] - it[D.I_X]
 		var dz := f[D.F_Z] - it[D.I_Z]
@@ -2986,7 +3043,7 @@ static func _storm_bolts(s: SimState, p: int, f: PackedInt32Array) -> void:
 static func _magnet_pull(s: SimState) -> void:
 	for p in s.fighters.size():
 		var f: PackedInt32Array = s.fighters[p]
-		if f[D.F_ACTIVE] == 0 or f[D.F_BUFF] != 6 or f[D.F_STATE] == D.S_KO: continue
+		if f[D.F_ACTIVE] == 0 or f[D.F_BUFF] != 6 or f[D.F_STATE] == D.S_KO or f[D.F_HP] <= 0: continue
 		for st in s.stones:
 			if st[D.G_STATE] != D.GS_FREE: continue
 			var dx := f[D.F_X] - st[D.G_X]
@@ -3023,7 +3080,7 @@ static func _cyclone_tick(s: SimState, it: PackedInt32Array) -> void:
 	for q in s.fighters.size():
 		if q == ow or _ally(s, ow, q): continue
 		var tg: PackedInt32Array = s.fighters[q]
-		if tg[D.F_ACTIVE] == 0 or tg[D.F_STATE] in [D.S_KO, D.S_GRABBED, D.S_POLE, D.S_HANG] or tg[D.F_GHOST] > 0: continue
+		if tg[D.F_ACTIVE] == 0 or tg[D.F_STATE] in [D.S_KO, D.S_GRABBED, D.S_POLE, D.S_HANG, D.S_ZIP] or tg[D.F_GHOST] > 0: continue
 		if _holding(s, tg, IK_TANK) or absi(tg[D.F_Y] - it[D.I_Y]) > 2500: continue
 		var dx := it[D.I_X] - tg[D.F_X]
 		var dz := it[D.I_Z] - tg[D.F_Z]
@@ -3077,6 +3134,7 @@ static func _explode(s: SimState, x: int, y: int, z: int, owner: int, hurt_owner
 		if kx * kx + ky * ky + kz * kz <= 1900 * 1900: _hurt_cargo(s, ki, 99)
 	if owner >= 0 and Boss.touches(s, x, y, z, 1900): Boss.hurt(s, dmg)
 	if owner >= 0: Mobs.blast(s, x, y, z, dmg)
+	blast_objs(s, x, y, z, 1900, owner)   # (and snaps any rope bridge it reaches)
 	for t in s.fighters.size():
 		var tgt: PackedInt32Array = s.fighters[t]
 		if tgt[D.F_ACTIVE] == 0 or tgt[D.F_STATE] == D.S_KO or tgt[D.F_INVULN] > 0 or _untouchable(tgt): continue
@@ -3398,8 +3456,10 @@ static func _update_stage(s: SimState) -> void:
 	s.stage_timer += 1
 	match s.stage_phase:
 		Stage.PH_DOCK:
+			_dock_hazards(s)
 			if s.stage_timer >= Stage.DOCK_TIME: _set_phase(s, Stage.PH_WARN)
 		Stage.PH_WARN:
+			_dock_hazards(s)
 			if s.stage_timer >= Stage.WARN_TIME:
 				_set_phase(s, Stage.PH_FALL)
 				_begin_fall(s)
@@ -3434,23 +3494,37 @@ static func _update_stage(s: SimState) -> void:
 			if s.stage_timer == Stage.TILT_PRIZE_AT and s.item_mask & ITEM_MASK_ALL != 0:
 				var ci := _spawn_item(s, IK_CHEST, 0, 6000, 0)   # a prize on the summit
 				s.items[ci][D.I_VY] = 0
+		Stage.PH_RAIL:
+			_rail_hazards(s)
+		Stage.PH_MANOR:
+			_manor_hazards(s)
+		Stage.PH_CANOPY:
+			_canopy_hazards(s)
+		Stage.PH_SCRAP:
+			_scrap_hazards(s)
 		Stage.PH_SHIP:
+			_ship_hazards(s)
 			if s.stage_timer >= Stage.SHIP_TIME: _set_phase(s, Stage.PH_SINK)
 		Stage.PH_SINK:
+			_ship_hazards(s)
 			if s.stage_timer >= Stage.SINK_TIME:
 				_set_phase(s, Stage.PH_ISLAND)
 				_begin_island(s)
+		Stage.PH_ISLAND:
+			_island_hazards(s)
+	if not s.objs.is_empty(): _update_objs(s)
 
 ## Gearworks Foundry: steam vents launch whoever stands on one while it erupts; the molten flood
 ## burns and bounces anyone on the floor. Each fighter is hit once per contact: the launch takes
 ## them off the hazard, and they can't be hit again until they're back on their feet.
 static func _foundry_hazards(s: SimState) -> void:
+	_ladle(s)
 	var vents: Array = Stage.layout(s).get("vents", [])
 	var flood := Stage.flood_state(s) == 2
 	for p in s.fighters.size():
 		var f: PackedInt32Array = s.fighters[p]
 		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0: continue
-		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_GRABBED, D.S_POLE, D.S_PCHANGE_IN]: continue
+		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_PCHANGE_IN]: continue
 		var hit := false
 		for i in vents.size():
 			if Stage.vent_state(s, i) != 2 or f[D.F_Y] > 1800: continue
@@ -3472,7 +3546,7 @@ static func _melt_hazards(s: SimState) -> void:
 	for p in s.fighters.size():
 		var f: PackedInt32Array = s.fighters[p]
 		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0: continue
-		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_HELP, D.S_GRABBED, D.S_POLE, D.S_PCHANGE_IN]: continue
+		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_HELP, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_PCHANGE_IN]: continue
 		if f[D.F_GROUNDED] == 0 or f[D.F_Y] >= 150: continue
 		var np: Array = Stage.nearest_platform(s, f[D.F_X], f[D.F_Z])
 		var dir: int = f[D.F_FACE]
@@ -3503,6 +3577,7 @@ static func _melt_hazards(s: SimState) -> void:
 const CRANE_DMG := 70
 const CRANE_CRATES := 6           # no more drops while this many big crates lie about
 static func _depot_hazards(s: SimState) -> void:
+	_cart(s)
 	if Stage.crane_state(s) == 0: return
 	if s.stage_timer % Stage.CRANE_EVERY == Stage.CRANE_DROP_AT:
 		var n := 0
@@ -3532,13 +3607,14 @@ static func _depot_hazards(s: SimState) -> void:
 ## (Checked against the angle it swept this tick, so it can't skip over anyone.)
 const HAND_DMG := 45
 static func _clock_hazards(s: SimState) -> void:
+	_bell(s)
 	if Stage.hand_state(s) != 2: return
 	var a1 := Stage.hand_angle(s)
 	var a0 := a1 - (4096 + Stage.CLOCK_SWEEP - 1) / Stage.CLOCK_SWEEP
 	for p in s.fighters.size():
 		var f: PackedInt32Array = s.fighters[p]
 		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0: continue
-		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_GRABBED, D.S_POLE, D.S_PCHANGE_IN]: continue
+		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_PCHANGE_IN]: continue
 		if f[D.F_Y] >= Stage.HAND_H: continue
 		var r := FX.isqrt(f[D.F_X] * f[D.F_X] + f[D.F_Z] * f[D.F_Z])
 		if r < Stage.HAND_R0 or r > Stage.HAND_R1: continue
@@ -3564,7 +3640,7 @@ static func _arcade_hazards(s: SimState) -> void:
 	for p in s.fighters.size():
 		var f: PackedInt32Array = s.fighters[p]
 		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_Y] >= Stage.CLAW_H: continue
-		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_HELP, D.S_GRABBED, D.S_POLE, D.S_PCHANGE_IN]: continue
+		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_HELP, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_PCHANGE_IN]: continue
 		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
 		if absi(f[D.F_Z] - lane) > Stage.CLAW_HW + r or f[D.F_X] < lo - r or f[D.F_X] > hi + r: continue
 		_damage(s, -1, f, p, f, CLAW_DMG, 22, 170, 230, D.HF_KNOCKDOWN, 1024 if dir > 0 else 3072)
@@ -3579,9 +3655,510 @@ static func _arcade_hazards(s: SimState) -> void:
 			var ci := _spawn_item(s, IK_CHEST, px, 3200, lane)
 			s.items[ci][D.I_VY] = 0
 
+## Rail Runner: the lever springs back to the main line after a while; the low bridge's girder knocks down anyone up
+## high as it passes over (checked against the stretch it swept this tick, so it can't skip anyone). The viaduct's
+## jolts are a floor push (Stage.floor_push), the steam valves are pads (_update_objs).
+const LOWB_DMG := 60
+static func _rail_hazards(s: SimState) -> void:
+	if Stage.on_viaduct(s) and Stage.lever_ago(s) >= Stage.VIADUCT_TIME: toggle_switch(s, Stage.RAIL_LEVER, -1)
+	if Stage.lowbridge_state(s) != 2: return
+	var t := s.stage_timer % Stage.LOWB_EVERY
+	var x1 := Stage.girder_x_at(t)
+	var x0 := Stage.girder_x_at(t - 1) if t > Stage.LOWB_SWEEP_AT else x1
+	var lo := mini(x0, x1) - Stage.GIRDER_HW
+	var hi := maxi(x0, x1) + Stage.GIRDER_HW
+	for p in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_Y] < Stage.LOWB_Y: continue
+		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_HELP, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_PCHANGE_IN]: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		if f[D.F_X] < lo - r or f[D.F_X] > hi + r: continue
+		_damage(s, -1, f, p, f, LOWB_DMG, 24, 170, 140, D.HF_KNOCKDOWN, 3072)   # swept off backwards (-X)
+
+## Stormbreak Galleon: the helm only turns on the open sea (held while she breaks up on the reef); its boom swinging
+## across the stern knocks down whoever is up high in its sweep (checked against the angle it swept this tick, so it
+## can't skip anyone; deck level passes under it). The heel's shove is a floor push (Stage.floor_push).
+const SPAR_DMG := 60   # (BOOM_* is the boomerang's)
+const HAZARD_SKIP := [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_HELP, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_MAGNET, D.S_PCHANGE_IN]
+static func _ship_hazards(s: SimState) -> void:
+	if obj_kind(s, Stage.SHIP_HELM) != D.OBJ_SWITCH: return
+	if s.stage_phase == Stage.PH_SINK:
+		var hb := Stage.SHIP_HELM * D.O_SIZE
+		s.objs[hb + D.O_TIMER] = maxi(s.objs[hb + D.O_TIMER], 2)   # (breaking up: the wheel won't turn; _update_objs counts one off)
+		return
+	if not Stage.boom_swinging(s): return
+	var u := Stage.heel_t(s)
+	var a0 := Stage.boom_angle_at(s, u - 1)
+	var a1 := Stage.boom_angle_at(s, u)
+	var lo := mini(a0, a1)
+	var hi := maxi(a0, a1)
+	var px: int = Stage.BOOM_PIVOT[0]
+	var pz: int = Stage.BOOM_PIVOT[1]
+	var dir := 1024 if Stage.heel_dir(s) > 0 else 3072   # (swept off toward the low rail)
+	for p in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0 or f[D.F_Y] < Stage.BOOM_Y: continue
+		if f[D.F_STATE] in HAZARD_SKIP: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		var dx: int = f[D.F_X] - px
+		var dz: int = f[D.F_Z] - pz
+		var d := FX.isqrt(dx * dx + dz * dz)
+		if d > Stage.BOOM_LEN + r: continue
+		var w := mini((Stage.BOOM_HW + r) * 652 / maxi(d, 1), 1024)   # (its thickness and their girth, as an angle out there)
+		var fa := FX.atan2_q(dx, dz)
+		if fa < lo - w or fa > hi + w: continue
+		_damage(s, -1, f, p, f, SPAR_DMG, 24, 170, 140, D.HF_KNOCKDOWN, dir)
+
+## Castaway Island: the X digs up an item the tick after it's dug (a hit, a blast: Sim.blast_objs; or, while it's
+## ready, a thrown thing or a dropped stone coming down on it).
+static func _island_hazards(s: SimState) -> void:
+	if obj_kind(s, Stage.ISLAND_DIG) != D.OBJ_SWITCH: return
+	if Stage.dig_ago(s) == 1: _dig_give(s)
+	if not Stage.dig_ready(s): return
+	var pos: Array = Stage.layout(s)["objs"][Stage.ISLAND_DIG]["pos"]
+	var rr := Stage.DIG_R
+	for it in s.items:
+		if it[D.I_STATE] != D.IS_FLYING or it[D.I_VY] >= 0 or it[D.I_Y] > 600: continue
+		var k: int = it[D.I_KIND]
+		if k == IK_BULLET or k == IK_BOLT or k == IK_EXPLOSION or k == IK_GUST or k == IK_HOOK or k == IK_ROCKET or k == IK_FIRE: continue
+		var dx: int = it[D.I_X] - pos[0]
+		var dz: int = it[D.I_Z] - pos[2]
+		if dx * dx + dz * dz > rr * rr: continue
+		toggle_switch(s, Stage.ISLAND_DIG, it[D.I_OWNER])
+		return
+	for st in s.stones:
+		if st[D.G_STATE] != D.GS_FREE or st[D.G_VY] >= 0 or st[D.G_Y] > 600: continue
+		var sx: int = st[D.G_X] - pos[0]
+		var sz: int = st[D.G_Z] - pos[2]
+		if sx * sx + sz * sz > rr * rr: continue
+		toggle_switch(s, Stage.ISLAND_DIG, -1)
+		return
+
+## The X gives up its treasure: one thing a chest could hold (a bomb with BOMBS ONLY) pops up out of the sand; nothing
+## with items off.
+static func _dig_give(s: SimState) -> void:
+	if s.item_rate == 0 or s.item_mask & ITEM_MASK_ALL == 0: return
+	var pos: Array = Stage.layout(s)["objs"][Stage.ISLAND_DIG]["pos"]
+	var kind := IK_BOMB if s.mutators & MUT_BOMBS_ONLY != 0 else _chest_pick(s)
+	var ii := _spawn_item(s, kind, pos[0], 200, pos[2])
+	s.items[ii][D.I_VY] = 90
+
+## Skyhook Dock: the cargo winch's net, swinging round its arc, knocks down whoever is low in its path (checked against
+## the angle it swept this tick), credited to whoever hit the winch; never them or their side.
+const WINCH_DMG := 50
+static func _dock_hazards(s: SimState) -> void:
+	if Stage.winch_state(s) != 2: return
+	var k := Stage.winch_ago(s) - Stage.WINCH_WARN
+	var a0 := Stage.net_angle_at(s, k - 1)
+	var a1 := Stage.net_angle_at(s, k)
+	var lo := mini(a0, a1)
+	var hi := maxi(a0, a1)
+	var own := obj_field(s, Stage.DOCK_WINCH, D.O_OWNER)
+	if own >= s.fighters.size() or (own >= 0 and s.fighters[own][D.F_ACTIVE] == 0): own = -1
+	var sgn := Stage.winch_dir(s)
+	var wx: int = Stage.WINCH_AT[0]
+	var wz: int = Stage.WINCH_AT[1]
+	for q in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0 or f[D.F_Y] >= Stage.NET_H: continue
+		if (own >= 0 and (q == own or _ally(s, own, q))) or f[D.F_STATE] in HAZARD_SKIP: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		var dx: int = f[D.F_X] - wx
+		var dz: int = f[D.F_Z] - wz
+		var d := FX.isqrt(dx * dx + dz * dz)
+		if absi(d - Stage.NET_R) > Stage.NET_HW + r / 2: continue
+		var w := mini((Stage.NET_HW + r / 2) * 652 / maxi(d, 1), 1024)
+		var fa := FX.atan2_q(dx, dz)
+		if fa < lo - w or fa > hi + w: continue
+		_damage(s, own, s.fighters[own] if own >= 0 else f, q, f, WINCH_DMG, 24, 150, 150, D.HF_KNOCKDOWN, (fa + 1024 * sgn) & FX.ANG_MASK)
+
+## Object i's O_OWNER as a seat that can be credited (-1: the stage, or someone no longer in the match).
+static func _obj_owner(s: SimState, i: int) -> int:
+	var own := obj_field(s, i, D.O_OWNER)
+	if own >= s.fighters.size() or (own >= 0 and s.fighters[own][D.F_ACTIVE] == 0): return -1
+	return own
+
+## Gearworks Foundry's molten ladle (Stage.ladle_state): its lever is held while the flood (or the burst) is coming; while
+## it pours, whoever is low in the stretch of its channel the stream has reached is burned and bounced out over the
+## channel's nearer side, credited to whoever pulled the lever, never them or their side.
+const LADLE_DMG := 35
+static func _ladle(s: SimState) -> void:
+	if obj_kind(s, Stage.FOUNDRY_LADLE) != D.OBJ_SWITCH: return
+	if Stage.ladle_locked(s):
+		var lb := Stage.FOUNDRY_LADLE * D.O_SIZE
+		s.objs[lb + D.O_TIMER] = maxi(s.objs[lb + D.O_TIMER], 2)   # (held: _update_objs counts one off)
+	if Stage.ladle_state(s) != 2: return
+	var own := _obj_owner(s, Stage.FOUNDRY_LADLE)
+	var front := Stage.pour_front(s)
+	var x1: int = Stage.LADLE_STRIP[1]
+	var z0: int = Stage.LADLE_STRIP[2]
+	var z1: int = Stage.LADLE_STRIP[3]
+	for q in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0 or f[D.F_Y] >= Stage.LADLE_H: continue
+		if (own >= 0 and (q == own or _ally(s, own, q))) or f[D.F_STATE] in HAZARD_SKIP: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		if f[D.F_X] < front - r or f[D.F_X] > x1 + r or f[D.F_Z] < z0 - r / 2 or f[D.F_Z] > z1 + r / 2: continue
+		_damage(s, own, s.fighters[own] if own >= 0 else f, q, f, LADLE_DMG, 20, 90, 280, D.HF_LAUNCH, 0 if f[D.F_Z] * 2 >= z0 + z1 else 2048)
+
+## Clocktower Square's bell (Stage.bell_state): held while the clock strikes; as it rings, whoever stands on high ground
+## near it is shaken off, and the shockwave running out knocks down whoever is on the cobbles as it passes them (checked
+## against the band it covered this tick, so it can't skip anyone); never the ringer or their side.
+const BELL_DMG := 20
+const BELL_SHAKE_DMG := 15
+static func _bell(s: SimState) -> void:
+	if obj_kind(s, Stage.CLOCK_BELL) != D.OBJ_SWITCH: return
+	if Stage.bell_locked(s):
+		var bb := Stage.CLOCK_BELL * D.O_SIZE
+		s.objs[bb + D.O_TIMER] = maxi(s.objs[bb + D.O_TIMER], 2)
+	if Stage.bell_state(s) != 2: return
+	var u := Stage.bell_ago(s) - Stage.BELL_WIND
+	var r0 := Stage.bell_radius_at(u - 1)
+	var r1 := Stage.bell_radius_at(u)
+	var own := _obj_owner(s, Stage.CLOCK_BELL)
+	var bx: int = Stage.BELL_AT[0]
+	var bz: int = Stage.BELL_AT[1]
+	for q in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0: continue
+		if (own >= 0 and (q == own or _ally(s, own, q))) or f[D.F_STATE] in HAZARD_SKIP: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		var dx: int = f[D.F_X] - bx
+		var dz: int = f[D.F_Z] - bz
+		var d := FX.isqrt(dx * dx + dz * dz)
+		var away := FX.atan2_q(dx, dz) if d > 0 else (f[D.F_FACE] + 2048) & FX.ANG_MASK
+		var att: PackedInt32Array = s.fighters[own] if own >= 0 else f
+		if f[D.F_Y] >= Stage.BELL_LOW:
+			# up on something as it rings: shaken off it (in the air: missed)
+			if u == 0 and f[D.F_GROUNDED] == 1 and d <= Stage.BELL_SHAKE_R + r:
+				_damage(s, own, att, q, f, BELL_SHAKE_DMG, 20, 150, 230, D.HF_LAUNCH, away)
+			continue
+		if d + r <= r0 or d - r > r1: continue   # (the ring has passed them already, or hasn't reached them yet)
+		_damage(s, own, att, q, f, BELL_DMG, 20, 130, 160, D.HF_KNOCKDOWN, away)
+
+## Rivetworks Depot's cart (Stage.cart_state): rolling, it rams whoever is low on the track where it is (knocked down
+## ahead of it, along the track), credited to whoever sent it, never them or their side; cargo in its way is smashed.
+const CART_DMG := 50
+static func _cart(s: SimState) -> void:
+	if obj_kind(s, Stage.DEPOT_CART) != D.OBJ_SWITCH or Stage.cart_state(s) != 2: return
+	var u := Stage.cart_ago(s) - Stage.CART_WARN
+	if u <= 0: return   # (it hasn't moved yet)
+	var x := Stage.cart_x_at(s, u)
+	var dir := Stage.cart_dir(s)
+	var own := _obj_owner(s, Stage.DEPOT_CART)
+	for q in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0 or f[D.F_Y] >= Stage.CART_TOP: continue
+		if (own >= 0 and (q == own or _ally(s, own, q))) or f[D.F_STATE] in HAZARD_SKIP: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		if absi(f[D.F_X] - x) > Stage.CART_HL + r or absi(f[D.F_Z] - Stage.CART_Z) > Stage.CART_HW + r / 2: continue
+		_damage(s, own, s.fighters[own] if own >= 0 else f, q, f, CART_DMG, 24, 220, 160, D.HF_KNOCKDOWN, 1024 if dir > 0 else 3072)
+	var cg := _cargo_at(s, x + dir * Stage.CART_HL, 500, Stage.CART_Z, Stage.CART_HW)
+	if cg >= 0: _hurt_cargo(s, cg, 3)
+
+## Sunscorch Ruins' sun idol (Stage.roll_state): held while the avenues' boulder is coming; while its stone ball rolls
+## down the lane, whoever is low where it passes (the stretch it covered this tick, so it can't skip anyone) is knocked
+## down and out of the lane toward the nearer side, credited to whoever hit the idol, never them or their side; cargo in
+## its way is smashed.
+const ROLL_DMG := 45
+static func _idol(s: SimState) -> void:
+	if obj_kind(s, Stage.RUINS_IDOL) != D.OBJ_SWITCH: return
+	if Stage.idol_locked(s):
+		var ib := Stage.RUINS_IDOL * D.O_SIZE
+		s.objs[ib + D.O_TIMER] = maxi(s.objs[ib + D.O_TIMER], 2)   # (held: _update_objs counts one off)
+	if Stage.roll_state(s) != 2: return
+	var u := Stage.idol_ago(s) - Stage.ROLL_WARN
+	var z1 := Stage.roll_z_at(u)
+	var z0 := Stage.roll_z_at(u - 1)
+	var own := _obj_owner(s, Stage.RUINS_IDOL)
+	for q in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0 or f[D.F_Y] >= Stage.ROLL_H: continue
+		if (own >= 0 and (q == own or _ally(s, own, q))) or f[D.F_STATE] in HAZARD_SKIP: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		if absi(f[D.F_X] - Stage.ROLL_X) > Stage.ROLL_R + r: continue
+		if f[D.F_Z] > z0 + Stage.ROLL_R + r or f[D.F_Z] < z1 - Stage.ROLL_R - r: continue
+		var side := 400 if f[D.F_X] < Stage.ROLL_X else -400   # (bowled on down the lane and out over its nearer side)
+		_damage(s, own, s.fighters[own] if own >= 0 else f, q, f, ROLL_DMG, 24, 200, 220, D.HF_KNOCKDOWN, (2048 + side) & FX.ANG_MASK)
+	var cg := _cargo_at(s, Stage.ROLL_X, 500, z1 - Stage.ROLL_R, Stage.ROLL_R)
+	if cg >= 0: _hurt_cargo(s, cg, 3)
+
+## Frostpeak Observatory's snowball cannon (Stage.cannon_state): held while the icicles are coming. Hit, it turns after
+## its owner's nearest foe (Sim._crane_pick, as Scrapjaw's magnet hunts), holds that aim and fires its snowballs down the
+## line: each one splats on the first body it reaches that's low enough to be in its way (never the owner's side:
+## SNOW_DMG and a slip along the line, credited to the owner), on a block, on cargo or at the wall. The barrel's angle and
+## the spent snowballs live in its switch record (O_A, O_HP bits). Idle, it swings back to face the courtyard.
+const SNOW_DMG := 8
+static func _snow_cannon(s: SimState) -> void:
+	if obj_kind(s, Stage.FROST_CANNON) != D.OBJ_SWITCH: return
+	var b := Stage.FROST_CANNON * D.O_SIZE
+	if Stage.cannon_locked(s): s.objs[b + D.O_TIMER] = maxi(s.objs[b + D.O_TIMER], 2)   # (held)
+	var st := Stage.cannon_state(s)
+	var yaw: int = s.objs[b + D.O_A]
+	if st == 0:
+		if yaw != Stage.CANNON_FACE: s.objs[b + D.O_A] = FX.turn_toward(yaw, Stage.CANNON_FACE, Stage.CANNON_TURN / 2)
+		return
+	var a := Stage.cannon_ago(s)
+	var own := _obj_owner(s, Stage.FROST_CANNON)
+	var cx: int = Stage.CANNON_AT[0]
+	var cz: int = Stage.CANNON_AT[1]
+	if st == 1:
+		s.objs[b + D.O_HP] = 0   # (a fresh volley: none spent)
+		if a < Stage.CANNON_TRACK and own >= 0:
+			var q := _crane_pick(s, own)
+			if q >= 0:
+				var t: PackedInt32Array = s.fighters[q]
+				s.objs[b + D.O_A] = FX.turn_toward(yaw, FX.atan2_q(t[D.F_X] - cx, t[D.F_Z] - cz), Stage.CANNON_TURN)
+		return
+	var sn := FX.sin_q(yaw)
+	var cs := FX.cos_q(yaw)
+	var half := Stage.half(s)
+	for k in Stage.CANNON_SHOTS:
+		if (s.objs[b + D.O_HP] >> k) & 1 == 1: continue
+		var d1 := Stage.snow_d(k, a)
+		if d1 < 0: continue
+		var d0 := maxi(d1 - Stage.SNOW_SPEED, Stage.SNOW_MUZZLE)
+		var best := -1
+		var bd := 1 << 30
+		for q in s.fighters.size():
+			var f: PackedInt32Array = s.fighters[q]
+			if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0: continue
+			if (own >= 0 and (q == own or _ally(s, own, q))) or f[D.F_STATE] in HAZARD_SKIP: continue
+			if f[D.F_Y] > Stage.SNOW_Y + Stage.SNOW_R or f[D.F_Y] + FighterDB.hurt_h[f[D.F_CHAR]] < Stage.SNOW_Y - Stage.SNOW_R: continue
+			var rr: int = FighterDB.hurt_r[f[D.F_CHAR]] + Stage.SNOW_R
+			var rx: int = f[D.F_X] - cx
+			var rz: int = f[D.F_Z] - cz
+			var along := (rx * sn + rz * cs) >> 12
+			var perp := (rx * cs - rz * sn) >> 12
+			if absi(perp) > rr or along < d0 - rr or along > d1 + rr: continue
+			if along < bd:
+				bd = along
+				best = q
+		if best >= 0:
+			s.objs[b + D.O_HP] |= 1 << k
+			var g: PackedInt32Array = s.fighters[best]
+			_damage(s, own, s.fighters[own] if own >= 0 else g, best, g, SNOW_DMG, 18, 150, 0, 0, yaw)
+			continue
+		var bx := cx + (d1 * sn >> 12)
+		var bz := cz + (d1 * cs >> 12)
+		if absi(bx) > half or absi(bz) > half or Stage.solid_at(s, bx, Stage.SNOW_Y, bz) >= 0 or _cargo_at(s, bx, Stage.SNOW_Y, bz, Stage.SNOW_R) >= 0:
+			s.objs[b + D.O_HP] |= 1 << k   # (splat)
+
+## A body (fighter f, radius r) inside one of Clawtrap Arcade's bumpers (solid round blocks, Stage.BUMPERS) and lower than
+## its top: pushed out to its side.
+static func _push_out_of_bumpers(f: PackedInt32Array, r: int) -> void:
+	if f[D.F_Y] >= Stage.BUMPER_H: return
+	for bp in Stage.BUMPERS:
+		var dx: int = f[D.F_X] - bp[0]
+		var dz: int = f[D.F_Z] - bp[1]
+		var min_d: int = r + Stage.BUMPER_R
+		var d2 := dx * dx + dz * dz
+		if d2 >= min_d * min_d: continue
+		if d2 == 0:
+			dx = 0; dz = -1; d2 = 1   # (dead centre: out toward the wall)
+		var d := maxi(FX.isqrt(d2), 1)
+		f[D.F_X] = bp[0] + dx * min_d / d
+		f[D.F_Z] = bp[1] + dz * min_d / d
+
+## A pinball bumper (OBJ_BUMPER, Stage's header; its body is the entry's "pos", one of Stage.BUMPERS): each seat's wait
+## runs down; whoever touches it (feet under its top; not knocked down, held, on a pole or a zip line) and isn't waiting
+## is bounced straight away from it: on their feet a stagger (BUMP_DMG with hazards on; the stage's, nobody's), in the
+## air or knocked flying just sent away; then it leaves them be for BUMP_CD. Loose things flying into it ricochet off it
+## (their thrower's still), lying ones are pushed clear, free stones hop away.
+const BUMP_DMG := 6
+const BUMP_KB := 210              # the stagger's push (weight 100)
+const BUMP_FLY := 150             # mm a tick away for someone in the air (or flying, or shrugging blows off)
+const BUMP_ITEM := 130            # at least this fast away for a loose thing
+const BUMP_SKIP := [D.S_KO, D.S_HELP, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_MAGNET, D.S_HANG, D.S_PCHANGE_IN, D.S_DOWN, D.S_GETUP]
+static func _bumper_tick(s: SimState, i: int, e: Dictionary) -> void:
+	var b := i * D.O_SIZE
+	var cds: int = s.objs[b + D.O_HP]
+	if cds != 0:
+		var nc := 0
+		for q in 4:
+			var c := (cds >> (q * 7)) & 127
+			if c > 0: nc |= (c - 1) << (q * 7)
+		cds = nc
+	var pos: Array = e["pos"]
+	var bx: int = pos[0]
+	var bz: int = pos[1]
+	for q in mini(s.fighters.size(), 4):
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_GHOST] > 0 or f[D.F_Y] >= Stage.BUMPER_H or f[D.F_STATE] in BUMP_SKIP: continue
+		if (cds >> (q * 7)) & 127 != 0: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		var dx: int = f[D.F_X] - bx
+		var dz: int = f[D.F_Z] - bz
+		var reach: int = Stage.BUMPER_R + r + Stage.BUMP_TOUCH
+		if dx * dx + dz * dz > reach * reach: continue
+		if _holding(s, f, IK_TANK): continue   # (a tank just rolls up against it)
+		var dir := FX.atan2_q(dx, dz) if dx != 0 or dz != 0 else (f[D.F_FACE] + 2048) & FX.ANG_MASK
+		var st := f[D.F_STATE]
+		if f[D.F_GROUNDED] == 1 and f[D.F_INVULN] == 0 and st != D.S_LAUNCHED and st != D.S_THROWN:
+			_damage(s, -1, f, q, f, BUMP_DMG if s.hazards == 1 else 0, 14, BUMP_KB, 0, 0, dir)
+		if f[D.F_STATE] != D.S_HITSTUN:   # (in the air, flying, invulnerable, or it shrugged the blow off: just sent away)
+			f[D.F_VX] = BUMP_FLY * FX.sin_q(dir) >> 12
+			f[D.F_VZ] = BUMP_FLY * FX.cos_q(dir) >> 12
+		cds |= Stage.BUMP_CD << (q * 7)
+		s.objs[b + D.O_OWNER] = q
+		s.objs[b + D.O_LAST] = s.frame
+	s.objs[b + D.O_HP] = cds
+	for it in s.items:
+		var ist: int = it[D.I_STATE]
+		if (ist != D.IS_FLYING and ist != D.IS_GROUND) or it[D.I_Y] >= Stage.BUMPER_H: continue
+		var k: int = it[D.I_KIND]
+		if k == IK_FIRE or k == IK_EXPLOSION or k == IK_CANNON or k == IK_TANK or k == IK_GUST or k == IK_HOOK: continue
+		if (k == IK_CYCLONEBOMB and it[D.I_USES] == CYCLONE_MARK) or (k == IK_BOOMERANG and (it[D.I_HP] & BOOM_FLAG)): continue
+		var dx: int = it[D.I_X] - bx
+		var dz: int = it[D.I_Z] - bz
+		var reach: int = Stage.BUMPER_R + ITEM_SOLID_R
+		var d2 := dx * dx + dz * dz
+		if d2 >= reach * reach: continue
+		if d2 == 0:
+			dx = 0; dz = -1; d2 = 1
+		var d := maxi(FX.isqrt(d2), 1)
+		it[D.I_X] = bx + dx * (reach + 20) / d
+		it[D.I_Z] = bz + dz * (reach + 20) / d
+		if ist == D.IS_FLYING:
+			var sp := maxi(FX.isqrt(it[D.I_VX] * it[D.I_VX] + it[D.I_VZ] * it[D.I_VZ]), BUMP_ITEM)
+			it[D.I_VX] = sp * dx / d
+			it[D.I_VZ] = sp * dz / d
+		s.objs[b + D.O_OWNER] = -1
+		s.objs[b + D.O_LAST] = s.frame
+	for g in s.stones:
+		if g[D.G_STATE] != D.GS_FREE or g[D.G_Y] >= Stage.BUMPER_H: continue
+		var dx: int = g[D.G_X] - bx
+		var dz: int = g[D.G_Z] - bz
+		var reach: int = Stage.BUMPER_R + STONE_SOLID_R
+		var d2 := dx * dx + dz * dz
+		if d2 >= reach * reach: continue
+		if d2 == 0:
+			dx = 0; dz = -1; d2 = 1
+		var d := maxi(FX.isqrt(d2), 1)
+		g[D.G_X] = bx + dx * (reach + 20) / d
+		g[D.G_Z] = bz + dz * (reach + 20) / d
+		g[D.G_VX] = BUMP_ITEM * dx / d
+		g[D.G_VZ] = BUMP_ITEM * dz / d
+		g[D.G_VY] = maxi(g[D.G_VY], 90)
+		s.objs[b + D.O_OWNER] = -1
+		s.objs[b + D.O_LAST] = s.frame
+
+## Hollowmoor Manor: the chandelier landing knocks down whoever is in its ring (not those high up, or already down);
+## a fall through the open trapdoors into the cellar costs a little (never the last point); the bookcases whisk
+## whoever stands in front of one round to the other. The trapdoors and the cellar's springs are objects
+## (_update_objs); the fallen chandelier's block is a platform (Stage.chand_top).
+const CHAND_DMG := 70
+const CELLAR_DMG := 30
+const MANOR_SKIP := [D.S_KO, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_HANG, D.S_PCHANGE_IN]
+static func _manor_hazards(s: SimState) -> void:
+	var t := s.stage_timer % Stage.CHAND_EVERY
+	if s.hazards == 1 and t == Stage.CHAND_LAND_AT:
+		var sp: Array = Stage.CHAND_SPOTS[Stage.chand_which(s)]
+		for p in s.fighters.size():
+			var f: PackedInt32Array = s.fighters[p]
+			if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0: continue
+			if f[D.F_STATE] in MANOR_SKIP or f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP]: continue
+			if f[D.F_Y] < Stage.HALL_Y - 300 or f[D.F_Y] > Stage.HALL_Y + Stage.CHAND_HIT_H: continue
+			var dx: int = f[D.F_X] - sp[0]
+			var dz: int = f[D.F_Z] - sp[1]
+			var reach: int = Stage.CHAND_R + FighterDB.hurt_r[f[D.F_CHAR]] / 2
+			if dx * dx + dz * dz > reach * reach: continue
+			var dir: int = FX.atan2_q(dx, dz) if dx != 0 or dz != 0 else f[D.F_FACE]
+			_damage(s, -1, f, p, f, CHAND_DMG, 24, 150, 170, D.HF_KNOCKDOWN, dir)   # flattened, thrown out of the ring
+	for p in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_ACTIVE] == 0 or f[D.F_GHOST] > 0: continue
+		# through the trapdoors: the tick the feet went below the hall floor (the fall itself is the stage's floor)
+		if s.hazards == 1 and f[D.F_HP] > 1 and f[D.F_VY] < 0 and f[D.F_Y] < Stage.HALL_Y and f[D.F_Y] - f[D.F_VY] >= Stage.HALL_Y \
+				and Stage.in_trap(f[D.F_X], f[D.F_Z]):
+			var dmg: int = CELLAR_DMG * int(FighterDB.defs[f[D.F_CHAR]].get("defense_q12", 4096)) >> 12
+			if f[D.F_PC] > 0: dmg = dmg / 2
+			f[D.F_HP] = maxi(f[D.F_HP] - dmg, 1)
+	if s.stage_timer % Stage.BOOK_EVERY == Stage.BOOK_SWAP_AT:
+		var moves: Array = []
+		for p in s.fighters.size():
+			var f: PackedInt32Array = s.fighters[p]
+			if f[D.F_ACTIVE] == 0 or f[D.F_GHOST] > 0 or f[D.F_STATE] in MANOR_SKIP: continue
+			if f[D.F_Y] < Stage.HALL_Y - 100 or f[D.F_Y] > Stage.HALL_Y + Stage.BOOK_REACH_H: continue
+			var k := Stage.book_zone(f[D.F_X], f[D.F_Z])
+			if k >= 0: moves.append([p, k])
+		for m in moves:   # (everyone found first, then all moved: two on opposite sides swap places)
+			var f: PackedInt32Array = s.fighters[m[0]]
+			var to: Array = Stage.book_through(m[1], f[D.F_X], f[D.F_Z])
+			var vx := f[D.F_VX]
+			var vz := f[D.F_VZ]
+			f[D.F_X] = to[0]
+			f[D.F_Z] = to[1]
+			if m[1] == 0:   # a quarter turn round: A's wall faces -Z, B's -X
+				f[D.F_VX] = vz; f[D.F_VZ] = -vx
+				f[D.F_FACE] = (f[D.F_FACE] + 1024) & FX.ANG_MASK
+			else:
+				f[D.F_VX] = -vz; f[D.F_VZ] = vx
+				f[D.F_FACE] = (f[D.F_FACE] - 1024) & FX.ANG_MASK
+			_wall_clamp(s, f)
+
+## Canopy Village: the coconuts land on their zone, knocking down whoever is in it (on the deck or in the air over it;
+## not those already down); a fall from up in the canopy onto the net costs a little (never the last point, not credited
+## to anyone, no hitstun; off with hazards off). SimState.gimmick[p] (seats 0-3) is 1 while seat p was last standing up
+## in the canopy (on a deck, a bridge, a roof or riding the zip line), 0 once down on the net: landing on the net with it
+## set is the fall. The bridges, the zip line and the mushrooms are objects (_update_objs).
+const COCO_DMG := 50
+const CANOPY_FALL_DMG := 25
+const COCO_SKIP := [D.S_KO, D.S_GRABBED, D.S_PCHANGE_IN, D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_HELP]
+static func _canopy_hazards(s: SimState) -> void:
+	if s.hazards == 1 and s.stage_timer % Stage.COCO_EVERY == Stage.COCO_HIT_AT:
+		var sp: Array = Stage.coco_spot(s)
+		for p in s.fighters.size():
+			var f: PackedInt32Array = s.fighters[p]
+			if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0: continue
+			if f[D.F_STATE] in COCO_SKIP or f[D.F_Y] < int(sp[2]) - 300: continue
+			if not Stage.in_coco(s, f[D.F_X], f[D.F_Z], FighterDB.hurt_r[f[D.F_CHAR]]): continue
+			var dx: int = f[D.F_X] - sp[0]
+			var dz: int = f[D.F_Z] - sp[1]
+			var dir: int = FX.atan2_q(dx, dz) if dx != 0 or dz != 0 else f[D.F_FACE]
+			_damage(s, -1, f, p, f, COCO_DMG, 24, 110, 160, D.HF_KNOCKDOWN, dir)   # bonked flat, out of the zone
+	for p in mini(s.fighters.size(), 4):
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_ACTIVE] == 0 or f[D.F_GHOST] > 0: continue
+		var st := f[D.F_STATE]
+		if st == D.S_ZIP or (f[D.F_GROUNDED] == 1 and f[D.F_Y] >= Stage.CANOPY_UP_Y):
+			s.gimmick[p] = 1
+		elif f[D.F_GROUNDED] == 1 and f[D.F_Y] < Stage.NET_Y and s.gimmick[p] != 0:
+			s.gimmick[p] = 0
+			if s.hazards == 1 and f[D.F_HP] > 1 and st != D.S_KO and st != D.S_HELP:
+				var dmg: int = CANOPY_FALL_DMG * int(FighterDB.defs[f[D.F_CHAR]].get("defense_q12", 4096)) >> 12
+				if f[D.F_PC] > 0: dmg = dmg / 2
+				f[D.F_HP] = maxi(f[D.F_HP] - dmg, 1)
+
+## Scrapjaw Yard: the crusher's press hits the bed. Whoever is in its mouth and not high up (not those already down,
+## flying or held) takes CRUSH_DMG and is knocked down and out of it toward -X; loose things in it are crushed to
+## nothing (not a cannon, a tank, flames or a blast), stones are spat back out in front of it. Hazards off: none. The
+## conveyor is a floor push (Stage.floor_push), the magnet crane an object (_update_objs, _crane_tick).
+const CRUSH_DMG := 90
+const CRUSH_SKIP := [D.S_KO, D.S_GRABBED, D.S_PCHANGE_IN, D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_HELP, D.S_MAGNET]
+static func _scrap_hazards(s: SimState) -> void:
+	if s.hazards == 0 or s.stage_timer % Stage.CRUSH_EVERY != Stage.CRUSH_HIT_AT: return
+	for p in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0 or f[D.F_GHOST] > 0: continue
+		if f[D.F_STATE] in CRUSH_SKIP or f[D.F_Y] >= Stage.CRUSH_HIT_H: continue
+		if not Stage.in_crush(f[D.F_X], f[D.F_Z], FighterDB.hurt_r[f[D.F_CHAR]]): continue
+		_damage(s, -1, f, p, f, CRUSH_DMG, 24, 110, 150, D.HF_KNOCKDOWN, 3072)   # flattened, flung out toward -X (3-4 m)
+	for it in s.items:
+		if it[D.I_STATE] != D.IS_GROUND or it[D.I_Y] >= Stage.CRUSH_HIT_H or not Stage.in_crush(it[D.I_X], it[D.I_Z]): continue
+		var k: int = it[D.I_KIND]
+		if k == IK_CANNON or k == IK_TANK or k == IK_FIRE or k == IK_EXPLOSION: continue
+		it[D.I_STATE] = D.IS_NONE
+	for st in s.stones:
+		if st[D.G_STATE] != D.GS_FREE or st[D.G_Y] >= Stage.CRUSH_HIT_H or not Stage.in_crush(st[D.G_X], st[D.G_Z]): continue
+		st[D.G_X] = Stage.CRUSH_BOX[0] - 900
+		st[D.G_Y] = maxi(st[D.G_Y], 300)
+		st[D.G_VX] = -50; st[D.G_VY] = 140; st[D.G_VZ] = 0
+
 ## Frostpeak: the icicles come down on their three spots.
 const ICICLE_DMG := 75
 static func _frost_hazards(s: SimState) -> void:
+	_snow_cannon(s)
 	if not Stage.layout(s).get("icicles", false) or s.hazards == 0: return
 	if s.stage_timer % Stage.ICICLE_EVERY != Stage.ICICLE_HIT_AT: return
 	for sp in Stage.icicle_spots(s):
@@ -3670,6 +4247,7 @@ static func _slot_pay(s: SimState, kinds: Array) -> void:
 		s.items[i][D.I_VY] = 60
 
 static func _ruins_hazards(s: SimState) -> void:
+	_idol(s)
 	_fire_face(s)
 	_slot_tick(s)
 	var bst := Stage.boulder_state(s)
@@ -3680,7 +4258,7 @@ static func _ruins_hazards(s: SimState) -> void:
 	for p in s.fighters.size():
 		var f: PackedInt32Array = s.fighters[p]
 		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_INVULN] > 0: continue
-		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_GRABBED, D.S_POLE, D.S_PCHANGE_IN]: continue
+		if f[D.F_STATE] in [D.S_LAUNCHED, D.S_DOWN, D.S_GETUP, D.S_KO, D.S_GRABBED, D.S_POLE, D.S_ZIP, D.S_PCHANGE_IN]: continue
 		if bst == 2 and f[D.F_Y] < Stage.BOULDER_R * 2 + 300:
 			# the ball against a point just above the fighter's feet: jump high enough and it rolls under
 			var rr := Stage.BOULDER_R + 250
@@ -3695,8 +4273,812 @@ static func _ruins_hazards(s: SimState) -> void:
 			_damage(s, -1, f, p, f, SPIKE_DMG, 20, 40, 300, D.HF_LAUNCH, f[D.F_FACE])
 
 static func _set_phase(s: SimState, ph: int) -> void:
+	var old_objs: Array = Stage.layout_of(s.stage_phase).get("objs", [])
 	s.stage_phase = ph
 	s.stage_timer = 0
+	var new_objs: Array = Stage.layout_of(ph).get("objs", [])
+	if not (old_objs.is_empty() and new_objs.is_empty()) and not is_same(old_objs, new_objs):
+		_place_objs(s)   # a layout with other objects: theirs, fresh (the same list carries on as it was)
+
+# =====================================================================
+# Interactive stage objects (switches, breakable bridges, launch pads, zip lines). Static data: the phase
+# layout's "objs" entries (Stage's header has the schema); state: SimState.objs, D.O_SIZE ints each.
+
+## The current layout's objects, fresh: switches at their "on", bridges whole, pads rested. Anyone riding a zip line
+## lets go (the lines may be different ones now).
+static func _place_objs(s: SimState) -> void:
+	var lay: Array = Stage.layout(s).get("objs", [])
+	var o := PackedInt32Array()
+	o.resize(lay.size() * D.O_SIZE)
+	o.fill(0)
+	for i in lay.size():
+		var e: Dictionary = lay[i]
+		var b := i * D.O_SIZE
+		var k: int = e["kind"]
+		o[b + D.O_KIND] = k
+		o[b + D.O_OWNER] = -1
+		o[b + D.O_LAST] = -1
+		match k:
+			D.OBJ_SWITCH:
+				o[b + D.O_STATE] = 1 if int(e.get("on", 0)) != 0 else 0
+			D.OBJ_BRIDGE:
+				o[b + D.O_HP] = e.get("hp", BRIDGE_HP)
+				o[b + D.O_A] = e["plat"]
+			D.OBJ_DOOR:
+				o[b + D.O_A] = e["plat"]
+			D.OBJ_ZIP:
+				var a: Array = e["a"]
+				var z: Array = e["b"]
+				var dx: int = z[0] - a[0]
+				var dy: int = z[1] - a[1]
+				var dz: int = z[2] - a[2]
+				o[b + D.O_A] = FX.isqrt(dx * dx + dy * dy + dz * dz)
+			D.OBJ_CRANE:
+				var pk: Array = e.get("park", [0, 0])
+				o[b + D.O_STATE] = Stage.CR_PARK
+				o[b + D.O_HP] = pk[0]
+				o[b + D.O_A] = pk[1]
+			D.OBJ_TANK:
+				o[b + D.O_HP] = e.get("hp", FISHTANK_HP)
+				o[b + D.O_A] = e["plat"]
+			D.OBJ_CLAM:
+				o[b + D.O_A] = e["plat"]
+	s.objs = o
+	for f in s.fighters:
+		if f[D.F_STATE] == D.S_ZIP or f[D.F_STATE] == D.S_MAGNET:
+			f[D.F_POLE] = -1
+			_set_state(f, D.S_AIR)
+
+## Number of objects in this phase (SimState.objs records).
+static func obj_count(s: SimState) -> int:
+	return s.objs.size() / D.O_SIZE
+
+## Object i's kind (D.OBJ_*; 0 if there's no such object).
+static func obj_kind(s: SimState, i: int) -> int:
+	return s.objs[i * D.O_SIZE + D.O_KIND] if i >= 0 and i < obj_count(s) else 0
+
+## Object i's O_STATE: switch 0 off / 1 on, bridge 0 whole / 1 broken, pad 1 while it can launch (0 if no such object).
+static func obj_state(s: SimState, i: int) -> int:
+	return s.objs[i * D.O_SIZE + D.O_STATE] if i >= 0 and i < obj_count(s) else 0
+
+## Any field (D.O_*) of object i (0 if there's no such object).
+static func obj_field(s: SimState, i: int, field: int) -> int:
+	return s.objs[i * D.O_SIZE + field] if i >= 0 and i < obj_count(s) and field >= 0 and field < D.O_SIZE else 0
+
+## SimState.frame of object i's last event (switch toggled, bridge broke / was rebuilt, pad launched, zip grabbed), -1 none.
+static func obj_last(s: SimState, i: int) -> int:
+	return s.objs[i * D.O_SIZE + D.O_LAST] if i >= 0 and i < obj_count(s) else -1
+
+## Is switch i on? Stages read their switches with this (Stage.obj_index finds one by its "name").
+static func switch_on(s: SimState, i: int) -> bool:
+	return obj_kind(s, i) == D.OBJ_SWITCH and obj_state(s, i) == 1
+
+## Flip switch i (by seat `by`, -1 the stage itself) unless it is cooling down. True if it flipped.
+static func toggle_switch(s: SimState, i: int, by: int = -1) -> bool:
+	if obj_kind(s, i) != D.OBJ_SWITCH: return false
+	var b := i * D.O_SIZE
+	if s.objs[b + D.O_TIMER] > 0: return false
+	var e: Dictionary = Stage.layout(s)["objs"][i]
+	s.objs[b + D.O_STATE] = 1 - s.objs[b + D.O_STATE]
+	s.objs[b + D.O_TIMER] = e.get("cd", SWITCH_CD)
+	s.objs[b + D.O_OWNER] = by
+	s.objs[b + D.O_LAST] = s.frame
+	return true
+
+## n hits on bridge (or tank) i (by seat `by`, -1 for a hazard). True if this broke (burst) it.
+static func hurt_obj(s: SimState, i: int, n: int, by: int = -1) -> bool:
+	var kind := obj_kind(s, i)
+	if kind != D.OBJ_BRIDGE and kind != D.OBJ_TANK: return false
+	var b := i * D.O_SIZE
+	if s.objs[b + D.O_STATE] == 1: return false
+	s.objs[b + D.O_OWNER] = by
+	s.objs[b + D.O_HP] = maxi(s.objs[b + D.O_HP] - n, 0)
+	if s.objs[b + D.O_HP] > 0: return false
+	var e: Dictionary = Stage.layout(s)["objs"][i]
+	s.objs[b + D.O_STATE] = 1
+	if kind == D.OBJ_TANK: s.objs[b + D.O_TIMER] = maxi(int(e.get("refill", FISHTANK_REFILL)), 2)   # (_tank_tick sends the wave out first)
+	else: s.objs[b + D.O_TIMER] = maxi(int(e.get("rebuild", BRIDGE_REBUILD)), 1)
+	s.objs[b + D.O_LAST] = s.frame
+	return true
+
+## A melee hit sphere (x, y, z, r) of seat a's swing: flips every switch and chips every whole bridge it touches
+## (n hits each). True if it touched any (even a switch still cooling down: the swing is spent on it).
+static func _hit_objs(s: SimState, a: int, x: int, y: int, z: int, r: int, n: int) -> bool:
+	var lay: Array = Stage.layout(s).get("objs", [])
+	var cnt := mini(obj_count(s), lay.size())
+	var any := false
+	for i in cnt:
+		var b := i * D.O_SIZE
+		var e: Dictionary = lay[i]
+		match s.objs[b + D.O_KIND]:
+			D.OBJ_SWITCH:
+				var pos: Array = e["pos2"] if s.objs[b + D.O_STATE] == 1 and e.has("pos2") else e["pos"]   # (Rivetworks Depot's cart: where it's parked)
+				var cy := clampi(y, pos[1], pos[1] + int(e.get("h", SWITCH_H)))
+				var dx: int = x - pos[0]
+				var dy: int = y - cy
+				var dz: int = z - pos[2]
+				var rr: int = r + int(e.get("r", SWITCH_R))
+				if dx * dx + dy * dy + dz * dz > rr * rr: continue
+				any = true
+				toggle_switch(s, i, a)
+			D.OBJ_BRIDGE, D.OBJ_TANK:
+				if s.objs[b + D.O_STATE] == 1: continue
+				var p: Array = Stage.layout(s)["plats"][s.objs[b + D.O_A]]
+				var top := Stage.top_of(s, p)
+				var dx: int = x - clampi(x, p[0], p[1])
+				var dy: int = y - clampi(y, top - int(e.get("below", BRIDGE_BELOW)), top + int(e.get("above", BRIDGE_ABOVE)))
+				var dz: int = z - clampi(z, p[2], p[3])
+				if dx * dx + dy * dy + dz * dz > r * r: continue
+				any = true
+				hurt_obj(s, i, n if n < 2 else int(e.get("big", n)), a)   # (a heavy blow: the entry's "big" hits)
+	return any
+
+## A blast at (x, y, z) reaching r: every whole bridge whose box (as a swing would hit it) it reaches takes the entry's
+## "blast" hits (99: snapped). Sim._explode calls it for every bomb, rocket and blown-up tank; a stage hazard may too.
+## `by`: the seat it counts for (-1 the stage). An entry without "blast" is passed by (Rail Runner's plank, made before
+## this: its runs stay as they were).
+static func blast_objs(s: SimState, x: int, y: int, z: int, r: int, by: int = -1) -> void:
+	if s.objs.is_empty(): return
+	var lay: Array = Stage.layout(s).get("objs", [])
+	var cnt := mini(obj_count(s), lay.size())
+	for i in cnt:
+		var b := i * D.O_SIZE
+		if s.objs[b + D.O_KIND] == D.OBJ_SWITCH:   # (only one with an opt-in "blast": Castaway Island's X)
+			var se: Dictionary = lay[i]
+			if int(se.get("blast", 0)) <= 0: continue
+			var pos: Array = se["pos"]
+			var cy := clampi(y, pos[1], pos[1] + int(se.get("h", SWITCH_H)))
+			var sx: int = x - pos[0]
+			var sy: int = y - cy
+			var sz: int = z - pos[2]
+			if sx * sx + sy * sy + sz * sz <= r * r: toggle_switch(s, i, by)
+			continue
+		if (s.objs[b + D.O_KIND] != D.OBJ_BRIDGE and s.objs[b + D.O_KIND] != D.OBJ_TANK) or s.objs[b + D.O_STATE] == 1: continue
+		var e: Dictionary = lay[i]
+		if int(e.get("blast", 0)) <= 0: continue
+		var p: Array = Stage.layout(s)["plats"][s.objs[b + D.O_A]]
+		var top := Stage.top_of(s, p)
+		var dx: int = x - clampi(x, p[0], p[1])
+		var dy: int = y - clampi(y, top - int(e.get("below", BRIDGE_BELOW)), top + int(e.get("above", BRIDGE_ABOVE)))
+		var dz: int = z - clampi(z, p[2], p[3])
+		if dx * dx + dy * dy + dz * dz > r * r: continue
+		hurt_obj(s, i, int(e["blast"]), by)
+
+## Once a tick (in _update_stage): cooldowns run down, broken bridges come back, pads launch whoever stands on them.
+static func _update_objs(s: SimState) -> void:
+	var lay: Array = Stage.layout(s).get("objs", [])
+	var cnt := mini(obj_count(s), lay.size())
+	for i in cnt:
+		var b := i * D.O_SIZE
+		var e: Dictionary = lay[i]
+		match s.objs[b + D.O_KIND]:
+			D.OBJ_SWITCH:
+				if s.objs[b + D.O_TIMER] > 0: s.objs[b + D.O_TIMER] -= 1
+			D.OBJ_BRIDGE:
+				if s.objs[b + D.O_STATE] == 1:
+					s.objs[b + D.O_TIMER] -= 1
+					if s.objs[b + D.O_TIMER] <= 0:   # rebuilt (anyone inside a rebuilt block is pushed out as usual)
+						s.objs[b + D.O_STATE] = 0
+						s.objs[b + D.O_TIMER] = 0
+						s.objs[b + D.O_HP] = e.get("hp", BRIDGE_HP)
+						s.objs[b + D.O_LAST] = s.frame
+			D.OBJ_PAD:
+				_pad_tick(s, i, e)
+			D.OBJ_DOOR:
+				_door_tick(s, i, e, cnt)
+			D.OBJ_CRANE:
+				_crane_tick(s, i, e, cnt)
+			D.OBJ_TANK:
+				_tank_tick(s, i, e)
+			D.OBJ_CLAM:
+				_clam_tick(s, i, e)
+			D.OBJ_BUMPER:
+				_bumper_tick(s, i, e)
+
+## A trapdoor (OBJ_DOOR, Stage's header): shut until its switch is thrown on; then the warning, open, and shut again
+## (lifting whoever is caught under it), its switch put back off. Its switch can't be thrown while it is busy.
+const DOOR_WARN := 60
+const DOOR_OPEN := 360
+const DOOR_LOCK := 120
+static func _door_tick(s: SimState, i: int, e: Dictionary, cnt: int) -> void:
+	var b := i * D.O_SIZE
+	var sw: int = e.get("switch", -1)
+	var swb := sw * D.O_SIZE
+	var has_sw := sw >= 0 and sw < cnt and s.objs[swb + D.O_KIND] == D.OBJ_SWITCH
+	match s.objs[b + D.O_STATE]:
+		0:
+			if has_sw and s.objs[swb + D.O_STATE] == 1:
+				s.objs[b + D.O_STATE] = 2
+				s.objs[b + D.O_TIMER] = maxi(int(e.get("warn", DOOR_WARN)), 1)
+				s.objs[b + D.O_OWNER] = s.objs[swb + D.O_OWNER]
+				s.objs[b + D.O_LAST] = s.frame
+		2:
+			s.objs[b + D.O_TIMER] -= 1
+			if s.objs[b + D.O_TIMER] <= 0:
+				s.objs[b + D.O_STATE] = 1
+				s.objs[b + D.O_TIMER] = maxi(int(e.get("open", DOOR_OPEN)), 1)
+				s.objs[b + D.O_LAST] = s.frame
+		1:
+			s.objs[b + D.O_TIMER] -= 1
+			if s.objs[b + D.O_TIMER] <= 0:
+				s.objs[b + D.O_STATE] = 0
+				s.objs[b + D.O_TIMER] = 0
+				s.objs[b + D.O_LAST] = s.frame
+				_door_shut(s, s.objs[b + D.O_A])
+				if has_sw:   # the lever goes back
+					s.objs[swb + D.O_STATE] = 0
+					s.objs[swb + D.O_LAST] = s.frame
+					s.objs[swb + D.O_TIMER] = maxi(int(e.get("lock", DOOR_LOCK)), s.objs[swb + D.O_TIMER])
+	if has_sw and s.objs[b + D.O_STATE] != 0: s.objs[swb + D.O_TIMER] = maxi(s.objs[swb + D.O_TIMER], 1)   # (held while busy)
+
+## A trapdoor (platform k) has shut: anyone and anything caught below its top in its box (grown by the widest fighter, so
+## nobody's middle is left inside a wall of the pit) is lifted up onto it.
+const DOOR_GROW := 600
+static func _door_shut(s: SimState, k: int) -> void:
+	var p: Array = Stage.layout(s)["plats"][k]
+	var top := Stage.top_of(s, p)
+	var x0: int = p[0] - DOOR_GROW
+	var x1: int = p[1] + DOOR_GROW
+	var z0: int = p[2] - DOOR_GROW
+	var z1: int = p[3] + DOOR_GROW
+	for f in s.fighters:
+		if f[D.F_ACTIVE] == 0 or f[D.F_Y] >= top: continue
+		if f[D.F_X] < x0 or f[D.F_X] > x1 or f[D.F_Z] < z0 or f[D.F_Z] > z1: continue
+		f[D.F_X] = clampi(f[D.F_X], p[0], p[1])
+		f[D.F_Z] = clampi(f[D.F_Z], p[2], p[3])
+		f[D.F_Y] = top
+		f[D.F_VY] = maxi(f[D.F_VY], 0)
+	for it in s.items:
+		if it[D.I_STATE] != D.IS_GROUND and it[D.I_STATE] != D.IS_FLYING: continue
+		if it[D.I_Y] >= top or it[D.I_X] < x0 or it[D.I_X] > x1 or it[D.I_Z] < z0 or it[D.I_Z] > z1: continue
+		it[D.I_X] = clampi(it[D.I_X], p[0], p[1])
+		it[D.I_Z] = clampi(it[D.I_Z], p[2], p[3])
+		it[D.I_Y] = top
+		it[D.I_VY] = maxi(it[D.I_VY], 0)
+	for st in s.stones:
+		if st[D.G_STATE] != D.GS_FREE or st[D.G_Y] >= top: continue
+		if st[D.G_X] < x0 or st[D.G_X] > x1 or st[D.G_Z] < z0 or st[D.G_Z] > z1: continue
+		st[D.G_X] = clampi(st[D.G_X], p[0], p[1])
+		st[D.G_Z] = clampi(st[D.G_Z], p[2], p[3])
+		st[D.G_Y] = top
+		st[D.G_VY] = maxi(st[D.G_VY], 0)
+
+## A crane's magnet (OBJ_CRANE, Stage's header; its modes Stage.CR_*, its height Stage.crane_y). Whoever last threw its
+## switch (the control booth) runs it for the entry's "control" ticks: it glides after their nearest foe, switches on
+## over them, grabs everyone under it but its operator's side (and loose things), lifts and carries them toward the
+## yard's middle and drops them (MAG_DMG and a knockdown, credited to the operator), rests and hunts again; with nobody
+## at the controls it glides back to "park". Everything in SimState.objs (and the held fighters' S_MAGNET): rolls back.
+const MAG_DMG := 60
+const MAG_SPEED := 40             # mm/tick, an entry without "speed"
+const MAG_SLOW := 36              # ... and within MAG_SLOW_R of what it's after, at most this (it settles over them)
+const MAG_SLOW_R := 2000
+const MAG_LOCK := 350             # over the foe (its middle this close): it switches on
+const MAG_CARRY_SPEED := 40       # carrying someone toward the middle
+const MAG_ITEM_R := 900           # loose items and stones this close under it stick to it
+const MAG_CONTROL := 480          # an entry without "control": 8 s at the controls
+const MAG_CATCH_SKIP := [D.S_KO, D.S_HELP, D.S_DOWN, D.S_GETUP, D.S_LAUNCHED, D.S_GRABBED, D.S_THROWN, D.S_POLE, D.S_HANG,
+		D.S_ZIP, D.S_PCHANGE_IN, D.S_MAGNET]
+const MAG_NO_STICK := [IK_FIRE, IK_EXPLOSION, IK_CANNON, IK_TANK, IK_CHEST, IK_BIGCRATE, IK_MINE, IK_GUST, IK_HOOK, IK_BULLET,
+		IK_ROCKET, IK_BOLT, IK_CYCLONEBOMB]
+const MAG_HOLD_OFF := [[-260, -200], [260, 200], [260, -200], [-260, 200]]   # each seat's spot under the magnet
+
+## Who is running crane i right now: its switch's last thrower while that was under "control" ticks ago and they are
+## still in the fight; -1 nobody.
+static func crane_operator(s: SimState, i: int) -> int:
+	if obj_kind(s, i) != D.OBJ_CRANE: return -1
+	var e: Dictionary = Stage.layout(s)["objs"][i]
+	var sw: int = e.get("switch", -1)
+	if obj_kind(s, sw) != D.OBJ_SWITCH: return -1
+	var who := obj_field(s, sw, D.O_OWNER)
+	var last := obj_last(s, sw)
+	if who < 0 or who >= s.fighters.size() or last < 0 or s.frame - last >= int(e.get("control", MAG_CONTROL)): return -1
+	var f: PackedInt32Array = s.fighters[who]
+	if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_GHOST] > 0 or f[D.F_STATE] == D.S_KO or f[D.F_STATE] == D.S_HELP: return -1
+	return who
+
+## Whose crane i is (whoever last threw its switch, however long ago; -1 nobody): never grabbed by it, credited with its drops.
+static func crane_owner(s: SimState, i: int) -> int:
+	if obj_kind(s, i) != D.OBJ_CRANE: return -1
+	var sw: int = Stage.layout(s)["objs"][i].get("switch", -1)
+	return obj_field(s, sw, D.O_OWNER) if obj_kind(s, sw) == D.OBJ_SWITCH else -1
+
+static func _crane_mode(s: SimState, b: int, mode: int) -> void:
+	s.objs[b + D.O_STATE] = mode
+	s.objs[b + D.O_TIMER] = 0
+	s.objs[b + D.O_LAST] = s.frame
+
+## Someone the magnet could go after for seat op: in the fight, not op or on op's side.
+static func _crane_foe(s: SimState, op: int, q: int) -> bool:
+	if q < 0 or q >= s.fighters.size() or q == op or _ally(s, op, q): return false
+	var f: PackedInt32Array = s.fighters[q]
+	return f[D.F_ACTIVE] == 1 and f[D.F_HP] > 0 and f[D.F_GHOST] == 0 and f[D.F_STATE] != D.S_KO and f[D.F_STATE] != D.S_HELP
+
+## Seat op's nearest foe (one down or flying counts as four times as far: it would only slip out from under), -1 none.
+static func _crane_pick(s: SimState, op: int) -> int:
+	var o: PackedInt32Array = s.fighters[op]
+	var best := -1
+	var bd := 1 << 62
+	for q in s.fighters.size():
+		if not _crane_foe(s, op, q): continue
+		var f: PackedInt32Array = s.fighters[q]
+		var d := _d2_xz(o, f)
+		if f[D.F_STATE] in [D.S_DOWN, D.S_GETUP, D.S_LAUNCHED, D.S_MAGNET]: d *= 4
+		if d < bd:
+			bd = d; best = q
+	return best
+
+## (x, z) moved toward (tx, tz) by at most spd: [x, z].
+static func _crane_glide(x: int, z: int, tx: int, tz: int, spd: int) -> Array:
+	var dx := tx - x
+	var dz := tz - z
+	var d2 := dx * dx + dz * dz
+	if d2 <= spd * spd: return [tx, tz]
+	var d := FX.isqrt(d2)
+	return [x + dx * spd / d, z + dz * spd / d]
+
+static func _crane_tick(s: SimState, i: int, e: Dictionary, _cnt: int) -> void:
+	var b := i * D.O_SIZE
+	var op := crane_operator(s, i)
+	s.objs[b + D.O_TIMER] += 1
+	var t: int = s.objs[b + D.O_TIMER]
+	var x: int = s.objs[b + D.O_HP]
+	var z: int = s.objs[b + D.O_A]
+	var spd: int = e.get("speed", MAG_SPEED)
+	match s.objs[b + D.O_STATE]:
+		Stage.CR_PARK:
+			var pk: Array = e.get("park", [0, 0])
+			var g := _crane_glide(x, z, pk[0], pk[1], spd)
+			x = g[0]; z = g[1]
+			if op >= 0:
+				var tg := _crane_pick(s, op)
+				if tg >= 0:
+					s.objs[b + D.O_OWNER] = tg
+					_crane_mode(s, b, Stage.CR_HUNT)
+		Stage.CR_HUNT:
+			var tg: int = s.objs[b + D.O_OWNER]
+			if op >= 0 and not _crane_foe(s, op, tg): tg = _crane_pick(s, op)
+			s.objs[b + D.O_OWNER] = tg if op >= 0 else -1
+			if op < 0 or tg < 0:
+				_crane_mode(s, b, Stage.CR_PARK)
+			else:
+				var tf: PackedInt32Array = s.fighters[tg]
+				var dx: int = tf[D.F_X] - x
+				var dz: int = tf[D.F_Z] - z
+				var near := dx * dx + dz * dz < MAG_SLOW_R * MAG_SLOW_R
+				var g := _crane_glide(x, z, tf[D.F_X], tf[D.F_Z], mini(spd, MAG_SLOW) if near else spd)
+				x = g[0]; z = g[1]
+				dx = tf[D.F_X] - x
+				dz = tf[D.F_Z] - z
+				if dx * dx + dz * dz <= MAG_LOCK * MAG_LOCK: _crane_mode(s, b, Stage.CR_CHARGE)
+		Stage.CR_CHARGE:
+			if t >= Stage.MAG_CHARGE:
+				_crane_mode(s, b, Stage.CR_LIFT if _crane_grab(s, i, x, z) else Stage.CR_MISS)
+		Stage.CR_LIFT:
+			if t >= Stage.MAG_LIFT: _crane_mode(s, b, Stage.CR_CARRY)
+		Stage.CR_CARRY:
+			var g := _crane_glide(x, z, 0, 0, MAG_CARRY_SPEED)   # (toward the yard's middle: never into a wall)
+			x = g[0]; z = g[1]
+			if t >= Stage.MAG_CARRY:
+				s.objs[b + D.O_HP] = x; s.objs[b + D.O_A] = z
+				_crane_drop(s, i, x, z)
+				_crane_mode(s, b, Stage.CR_REST)
+		Stage.CR_REST:
+			if t >= Stage.MAG_REST:
+				s.objs[b + D.O_OWNER] = -1
+				_crane_mode(s, b, Stage.CR_HUNT if op >= 0 else Stage.CR_PARK)
+		Stage.CR_MISS:
+			if t >= Stage.MAG_MISS:
+				s.objs[b + D.O_OWNER] = -1
+				_crane_mode(s, b, Stage.CR_HUNT if op >= 0 else Stage.CR_PARK)
+	var lim := Stage.half(s) - 600
+	s.objs[b + D.O_HP] = clampi(x, -lim, lim)
+	s.objs[b + D.O_A] = clampi(z, -lim, lim)
+	var mode: int = s.objs[b + D.O_STATE]
+	if mode == Stage.CR_LIFT or mode == Stage.CR_CARRY: _crane_hold(s, i)
+
+## The magnet switches on at (x, z): everyone under it (their middle within MAG_R + half their girth, their feet
+## between the ground there and its bottom) but its owner's side, and not those down, flying, held, swinging, riding or
+## changing, is pulled up onto it (S_MAGNET; whoever they held is let go). True if it caught anyone.
+static func _crane_grab(s: SimState, i: int, x: int, z: int) -> bool:
+	var own := crane_owner(s, i)
+	var gy := Stage.crane_grab_y(s, x, z)
+	var ground := maxi(Stage.surface_below(s, x, z, 99999), 0)
+	var any := false
+	for p in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_GHOST] > 0 or f[D.F_INVULN] > 0: continue
+		if p == own or _ally(s, own, p) or f[D.F_STATE] in MAG_CATCH_SKIP: continue
+		if _holding(s, f, IK_CANNON) or _holding(s, f, IK_TANK): continue   # (mounted: stays put)
+		if f[D.F_Y] > gy - 200 or f[D.F_Y] < ground - 300: continue        # (over it, or below whatever it's over)
+		var dx: int = f[D.F_X] - x
+		var dz: int = f[D.F_Z] - z
+		var rr: int = Stage.MAG_R + FighterDB.hurt_r[f[D.F_CHAR]] / 2
+		if dx * dx + dz * dz > rr * rr: continue
+		if f[D.F_GRAB] >= 0:
+			var v: PackedInt32Array = s.fighters[f[D.F_GRAB]]
+			if v[D.F_STATE] == D.S_GRABBED: _set_state(v, D.S_IDLE if v[D.F_GROUNDED] == 1 else D.S_AIR)
+			f[D.F_GRAB] = -1
+		f[D.F_POLE] = i
+		f[D.F_VX] = 0; f[D.F_VY] = 0; f[D.F_VZ] = 0
+		f[D.F_GROUNDED] = 0
+		f[D.F_MOVE] = -1
+		f[D.F_HITSTUN] = 0
+		f[D.F_DROP] = 0
+		_set_state(f, D.S_MAGNET)
+		any = true
+	return any
+
+## While the magnet lifts and carries: whoever it holds hangs under it (each seat at its own spot), and loose items and
+## free stones close under it stick to it.
+static func _crane_hold(s: SimState, i: int) -> void:
+	var b := i * D.O_SIZE
+	var x: int = s.objs[b + D.O_HP]
+	var z: int = s.objs[b + D.O_A]
+	var y := Stage.crane_y(s, i)
+	var lim0 := Stage.half(s)
+	for p in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_ACTIVE] == 0 or f[D.F_STATE] != D.S_MAGNET or f[D.F_POLE] != i: continue
+		var off: Array = MAG_HOLD_OFF[p % MAG_HOLD_OFF.size()]
+		var lim: int = lim0 - FighterDB.hurt_r[f[D.F_CHAR]]
+		f[D.F_X] = clampi(x + int(off[0]), -lim, lim)
+		f[D.F_Z] = clampi(z + int(off[1]), -lim, lim)
+		f[D.F_Y] = y - FighterDB.hurt_h[f[D.F_CHAR]] - 200
+		f[D.F_VX] = 0; f[D.F_VY] = 0; f[D.F_VZ] = 0
+		f[D.F_GROUNDED] = 0
+	var k := 0
+	for it in s.items:
+		if it[D.I_STATE] != D.IS_GROUND or it[D.I_KIND] in MAG_NO_STICK: continue
+		if it[D.I_Y] > y + 200 or it[D.I_Y] < y - 2600: continue
+		var dx: int = it[D.I_X] - x
+		var dz: int = it[D.I_Z] - z
+		if dx * dx + dz * dz > MAG_ITEM_R * MAG_ITEM_R: continue
+		it[D.I_X] = x + (k % 3 - 1) * 220
+		it[D.I_Z] = z + (k / 3 % 3 - 1) * 220
+		it[D.I_Y] = y - 350
+		it[D.I_VX] = 0; it[D.I_VY] = 0; it[D.I_VZ] = 0
+		k += 1
+	for st in s.stones:
+		if st[D.G_STATE] != D.GS_FREE or st[D.G_Y] > y + 200 or st[D.G_Y] < y - 2600: continue
+		var dx: int = st[D.G_X] - x
+		var dz: int = st[D.G_Z] - z
+		if dx * dx + dz * dz > MAG_ITEM_R * MAG_ITEM_R: continue
+		st[D.G_X] = x + (k % 3 - 1) * 220
+		st[D.G_Z] = z + (k / 3 % 3 - 1) * 220
+		st[D.G_Y] = y - 300
+		st[D.G_VX] = 0; st[D.G_VY] = 0; st[D.G_VZ] = 0
+		k += 1
+
+## The magnet switches off over (x, z): everyone it held drops, taking MAG_DMG and a knockdown (from its owner, if
+## they are still in the match), thrown out from under it; whatever stuck to it falls.
+static func _crane_drop(s: SimState, i: int, x: int, z: int) -> void:
+	var own := crane_owner(s, i)
+	if own >= s.fighters.size() or (own >= 0 and s.fighters[own][D.F_ACTIVE] == 0): own = -1
+	for p in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_STATE] != D.S_MAGNET or f[D.F_POLE] != i: continue
+		f[D.F_POLE] = -1
+		f[D.F_GROUNDED] = 0
+		f[D.F_VX] = 0; f[D.F_VY] = 0; f[D.F_VZ] = 0
+		f[D.F_HITSTUN] = 1
+		_set_state(f, D.S_HITSTUN)   # (let go: a held shield can't block the fall, and it isn't a juggle)
+		var dx: int = f[D.F_X] - x
+		var dz: int = f[D.F_Z] - z
+		var dir: int = FX.atan2_q(dx, dz) if dx != 0 or dz != 0 else f[D.F_FACE]
+		_damage(s, own, s.fighters[own] if own >= 0 else f, p, f, MAG_DMG, 24, 60, 60, D.HF_KNOCKDOWN, dir)
+
+## Held up by a crane's magnet (S_MAGNET): no control; placed by the magnet (_crane_hold) until it drops them. Let go at
+## once if the magnet isn't lifting or carrying any more (the round ended, the layout changed...).
+static func _magnet_held(s: SimState, f: PackedInt32Array) -> void:
+	var i := f[D.F_POLE]
+	var k := obj_kind(s, i)
+	var ok := s.round_over == 0 and ((k == D.OBJ_CRANE and obj_state(s, i) in [Stage.CR_LIFT, Stage.CR_CARRY]) \
+			or (k == D.OBJ_CLAM and obj_field(s, i, D.O_TIMER) > 0))   # (or shut in a clam: _clam_tick spits them out)
+	if ok: return
+	f[D.F_POLE] = -1
+	f[D.F_GROUNDED] = 0
+	_set_state(f, D.S_AIR)
+
+## A tank (OBJ_TANK, Stage's header): cracked by hits like a bridge (hurt_obj); burst, it sends its wave out on the
+## next tick (_tank_burst), stands empty (still solid: the glass) for its "refill" ticks and comes back whole.
+const FISHTANK_HP := 6   # (not TANK_*: the drivable tank item's)
+const FISHTANK_REFILL := 900
+const FISHTANK_WAVE := 2400
+const FISHTANK_DMG := 45
+const FISHTANK_SKIP := [D.S_KO, D.S_HELP, D.S_GRABBED, D.S_THROWN, D.S_PCHANGE_IN, D.S_MAGNET, D.S_DOWN, D.S_GETUP, D.S_LAUNCHED,
+		D.S_ZIP]
+static func _tank_tick(s: SimState, i: int, e: Dictionary) -> void:
+	var b := i * D.O_SIZE
+	if s.objs[b + D.O_STATE] != 1: return
+	if s.objs[b + D.O_TIMER] >= maxi(int(e.get("refill", FISHTANK_REFILL)), 2): _tank_burst(s, i, e)
+	s.objs[b + D.O_TIMER] -= 1
+	if s.objs[b + D.O_TIMER] > 0: return
+	s.objs[b + D.O_STATE] = 0
+	s.objs[b + D.O_TIMER] = 0
+	s.objs[b + D.O_HP] = e.get("hp", FISHTANK_HP)
+	s.objs[b + D.O_LAST] = s.frame
+
+## Tank i bursts: everyone (not high above it, not down / flying / held) whose middle is within its "wave" (plus half
+## their girth) of its sides is shoved away from it for its "dmg" and a knockdown, credited to whoever burst it; they
+## and their side are spared (behind the crack).
+static func _tank_burst(s: SimState, i: int, e: Dictionary) -> void:
+	var b := i * D.O_SIZE
+	var p: Array = Stage.layout(s)["plats"][s.objs[b + D.O_A]]
+	var top := Stage.top_of(s, p)
+	var cx: int = (p[0] + p[1]) / 2
+	var cz: int = (p[2] + p[3]) / 2
+	var own: int = s.objs[b + D.O_OWNER]
+	if own >= s.fighters.size() or (own >= 0 and s.fighters[own][D.F_ACTIVE] == 0): own = -1
+	var reach: int = e.get("wave", FISHTANK_WAVE)
+	var dmg: int = e.get("dmg", FISHTANK_DMG)
+	for q in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_GHOST] > 0 or f[D.F_INVULN] > 0: continue
+		if own >= 0 and (q == own or _ally(s, own, q)): continue
+		if f[D.F_STATE] in FISHTANK_SKIP or f[D.F_Y] >= top: continue
+		var dx: int = f[D.F_X] - clampi(f[D.F_X], p[0], p[1])
+		var dz: int = f[D.F_Z] - clampi(f[D.F_Z], p[2], p[3])
+		var rr: int = reach + FighterDB.hurt_r[f[D.F_CHAR]] / 2
+		if dx * dx + dz * dz > rr * rr: continue
+		var dir := FX.atan2_q(f[D.F_X] - cx, f[D.F_Z] - cz)
+		_damage(s, own, s.fighters[own] if own >= 0 else f, q, f, dmg, 24, 170, 120, D.HF_KNOCKDOWN, dir)
+
+## The giant clam (OBJ_CLAM, Stage's header; its timing Stage.CLAM_*, from the clock): spits out an item as it opens,
+## snaps shut on whoever is in its mouth, holds them CLAM_HOLD ticks (S_MAGNET) and spits them out toward its "face"
+## for CLAM_DMG and a knockdown. O_STATE mirrors Stage.clam_state; O_TIMER the hold; O_OWNER how many it caught.
+const CLAM_DMG := 50
+const CLAM_SKIP := [D.S_KO, D.S_HELP, D.S_GRABBED, D.S_THROWN, D.S_PCHANGE_IN, D.S_MAGNET, D.S_POLE, D.S_HANG, D.S_ZIP, D.S_LAUNCHED]
+static func _clam_tick(s: SimState, i: int, e: Dictionary) -> void:
+	var b := i * D.O_SIZE
+	s.objs[b + D.O_STATE] = Stage.clam_state(s, i)
+	if s.objs[b + D.O_TIMER] > 0:
+		s.objs[b + D.O_TIMER] -= 1
+		if s.objs[b + D.O_TIMER] == 0: _clam_spit(s, i, e)
+	if s.hazards == 0: return
+	var t := Stage.clam_t(s, i)
+	if t == Stage.CLAM_GIVE_AT: _clam_give(s, e)
+	elif t == Stage.CLAM_SNAP_AT: _clam_snap(s, i)
+
+## (x, z) of a spot `dist` mm out from the clam's middle (cx, cz) toward its face, `side` mm to its side.
+static func _clam_out(s: SimState, e: Dictionary, dist: int, side: int) -> Array:
+	var p: Array = Stage.layout(s)["plats"][int(e["plat"])]
+	var face: int = e.get("face", 0)
+	var sx := FX.sin_q(face)
+	var cz := FX.cos_q(face)
+	var lim := Stage.half(s) - 500
+	var x: int = (p[0] + p[1]) / 2 + (sx * dist + cz * side) / 4096
+	var z: int = (p[2] + p[3]) / 2 + (cz * dist - sx * side) / 4096
+	return [clampi(x, -lim, lim), clampi(z, -lim, lim)]
+
+## How far the clam's block reaches from its middle toward its face (to just past its edge).
+static func _clam_edge(s: SimState, e: Dictionary) -> int:
+	var p: Array = Stage.layout(s)["plats"][int(e["plat"])]
+	var face: int = e.get("face", 0)
+	var h: int = maxi(p[1] - p[0], p[3] - p[2]) / 2
+	return h * 4096 / maxi(maxi(absi(FX.sin_q(face)), absi(FX.cos_q(face))), 1)
+
+## Open: the clam spits an item (one a chest could hold; a bomb with BOMBS ONLY) out in front of it, unless items are
+## off or the floor already has its fill of them.
+static func _clam_give(s: SimState, e: Dictionary) -> void:
+	if s.item_rate == 0 or s.item_mask & ITEM_MASK_ALL == 0: return
+	var ground := 0
+	for it in s.items:
+		if (it[D.I_STATE] == D.IS_GROUND or it[D.I_STATE] == D.IS_HELD) and it[D.I_USES] != PROP_MARK and it[D.I_KIND] != IK_FIRE: ground += 1
+	if ground >= MAX_GROUND_BY_RATE[s.item_rate]: return
+	var kind := IK_BOMB if s.mutators & MUT_BOMBS_ONLY != 0 else _chest_pick(s)
+	var at := _clam_out(s, e, _clam_edge(s, e) + 900, 0)
+	var ii := _spawn_item(s, kind, at[0], 1500, at[1])
+	s.items[ii][D.I_VY] = 70
+
+## Snap: everyone with their middle in its mouth and their feet low (not jumping over it), not held, swinging, riding,
+## flying or changing, is caught (S_MAGNET, F_POLE = i; whoever they held is let go); loose things in it are lifted
+## onto its shell.
+static func _clam_snap(s: SimState, i: int) -> void:
+	var b := i * D.O_SIZE
+	var p: Array = Stage.layout(s)["plats"][s.objs[b + D.O_A]]
+	var n := 0
+	for q in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_GHOST] > 0 or f[D.F_INVULN] > 0: continue
+		if f[D.F_STATE] in CLAM_SKIP or f[D.F_Y] >= Stage.CLAM_IN_H: continue
+		if _holding(s, f, IK_CANNON) or _holding(s, f, IK_TANK): continue   # (mounted: stays put)
+		if not Stage.in_clam(s, i, f[D.F_X], f[D.F_Z], FighterDB.hurt_r[f[D.F_CHAR]]): continue
+		if f[D.F_GRAB] >= 0:
+			var v: PackedInt32Array = s.fighters[f[D.F_GRAB]]
+			if v[D.F_STATE] == D.S_GRABBED: _set_state(v, D.S_IDLE if v[D.F_GROUNDED] == 1 else D.S_AIR)
+			f[D.F_GRAB] = -1
+		f[D.F_POLE] = i
+		f[D.F_X] = clampi(f[D.F_X], p[0] + 250, p[1] - 250)
+		f[D.F_Z] = clampi(f[D.F_Z], p[2] + 250, p[3] - 250)
+		f[D.F_Y] = Stage.CLAM_LIP
+		f[D.F_VX] = 0; f[D.F_VY] = 0; f[D.F_VZ] = 0
+		f[D.F_GROUNDED] = 0
+		f[D.F_MOVE] = -1
+		f[D.F_HITSTUN] = 0
+		f[D.F_DROP] = 0
+		_set_state(f, D.S_MAGNET)
+		n += 1
+	s.objs[b + D.O_OWNER] = n
+	s.objs[b + D.O_LAST] = s.frame
+	if n > 0: s.objs[b + D.O_TIMER] = Stage.CLAM_HOLD
+	for it in s.items:
+		if it[D.I_STATE] != D.IS_GROUND or it[D.I_Y] >= Stage.CLAM_IN_H: continue
+		if it[D.I_X] < p[0] or it[D.I_X] > p[1] or it[D.I_Z] < p[2] or it[D.I_Z] > p[3]: continue
+		it[D.I_Y] = p[4] + 1
+		it[D.I_VY] = 0
+	for st in s.stones:
+		if st[D.G_STATE] != D.GS_FREE or st[D.G_Y] >= Stage.CLAM_IN_H: continue
+		if st[D.G_X] < p[0] or st[D.G_X] > p[1] or st[D.G_Z] < p[2] or st[D.G_Z] > p[3]: continue
+		st[D.G_Y] = p[4] + 1
+		st[D.G_VY] = 0
+
+## The hold is over: everyone it caught is spat out in front of it (side by side), CLAM_DMG and a knockdown toward its face.
+static func _clam_spit(s: SimState, i: int, e: Dictionary) -> void:
+	var face: int = e.get("face", 0)
+	var k := 0
+	var dist := _clam_edge(s, e) + 300
+	for q in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[q]
+		if f[D.F_STATE] != D.S_MAGNET or f[D.F_POLE] != i: continue
+		var r: int = FighterDB.hurt_r[f[D.F_CHAR]]
+		var at := _clam_out(s, e, dist + r, (k % 3 - 1) * 1000)
+		f[D.F_POLE] = -1
+		f[D.F_X] = at[0]
+		f[D.F_Z] = at[1]
+		f[D.F_Y] = maxi(Stage.surface_below(s, at[0], at[1], 2000), 0)
+		f[D.F_GROUNDED] = 0
+		f[D.F_VX] = 0; f[D.F_VY] = 0; f[D.F_VZ] = 0
+		f[D.F_HITSTUN] = 1
+		_set_state(f, D.S_HITSTUN)   # (let go: a held shield can't block it)
+		_damage(s, -1, f, q, f, CLAM_DMG, 24, 130, 170, D.HF_KNOCKDOWN, face)
+		k += 1
+
+## Is pad entry e working right now (its periodic window, hazards)?
+static func pad_active(s: SimState, e: Dictionary) -> bool:
+	if e.get("hazard", false) and s.hazards == 0: return false
+	var cyc: int = e.get("cycle", 0)
+	if cyc <= 0: return true
+	var t: int = (s.stage_timer + int(e.get("offset", 0))) % cyc
+	return t >= int(e.get("from", 0)) and t < int(e.get("to", cyc))
+
+static func _pad_tick(s: SimState, i: int, e: Dictionary) -> void:
+	var b := i * D.O_SIZE
+	var on := pad_active(s, e)
+	s.objs[b + D.O_STATE] = 1 if on else 0
+	if s.objs[b + D.O_TIMER] > 0:
+		s.objs[b + D.O_TIMER] -= 1
+		return
+	if not on: return
+	var box: Array = e["box"]
+	var y: int = e.get("y", 0)
+	var launched := false
+	for p in s.fighters.size():
+		var f: PackedInt32Array = s.fighters[p]
+		if f[D.F_ACTIVE] == 0 or f[D.F_HP] <= 0 or f[D.F_GROUNDED] == 0 or f[D.F_GHOST] > 0: continue
+		if not f[D.F_STATE] in PAD_STATES: continue
+		if absi(f[D.F_Y] - y) > PAD_SLACK: continue
+		if f[D.F_X] < box[0] or f[D.F_X] > box[1] or f[D.F_Z] < box[2] or f[D.F_Z] > box[3]: continue
+		if _holding(s, f, IK_CANNON) or _holding(s, f, IK_TANK): continue   # (mounted: stays put)
+		f[D.F_VY] = e.get("vy", PAD_VY)
+		if e.has("vx"): f[D.F_VX] = e["vx"]
+		if e.has("vz"): f[D.F_VZ] = e["vz"]
+		f[D.F_GROUNDED] = 0
+		f[D.F_DROP] = 0
+		f[D.F_MOVE] = -1
+		f[D.F_AIRJUMPS] = FighterDB.defs[f[D.F_CHAR]]["air_jumps"]
+		_set_state(f, D.S_AIR)
+		s.objs[b + D.O_OWNER] = p
+		launched = true
+	if launched:
+		s.objs[b + D.O_TIMER] = e.get("cd", PAD_CD)
+		s.objs[b + D.O_LAST] = s.frame
+
+## Point t mm along zip entry e (length L) from its "a" end: [x, y, z] (the cable).
+static func zip_point(e: Dictionary, L: int, t: int) -> Array:
+	var a: Array = e["a"]
+	var z: Array = e["b"]
+	var l := maxi(L, 1)
+	return [a[0] + (z[0] - a[0]) * t / l, a[1] + (z[1] - a[1]) * t / l, a[2] + (z[2] - a[2]) * t / l]
+
+## Action in mid-air with your hands by a zip line: grab on and ride it toward its lower end.
+static func _try_zip(s: SimState, p: int, f: PackedInt32Array, def: Dictionary) -> bool:
+	if f[D.F_POLECD] > 0 or f[D.F_ITEM] >= 0 or not Stage.has_floor(s): return false
+	var lay: Array = Stage.layout(s).get("objs", [])
+	var cnt := mini(obj_count(s), lay.size())
+	var hands: int = f[D.F_Y] + int(def["hurt_height"]) + 200
+	for i in cnt:
+		var b := i * D.O_SIZE
+		if s.objs[b + D.O_KIND] != D.OBJ_ZIP: continue
+		var L: int = s.objs[b + D.O_A]
+		if L <= 0: continue
+		var e: Dictionary = lay[i]
+		var a: Array = e["a"]
+		var z: Array = e["b"]
+		var dx: int = z[0] - a[0]
+		var dy: int = z[1] - a[1]
+		var dz: int = z[2] - a[2]
+		var t := clampi(((f[D.F_X] - a[0]) * dx + (hands - a[1]) * dy + (f[D.F_Z] - a[2]) * dz) / L, 0, L)
+		var q := zip_point(e, L, t)
+		var ex: int = f[D.F_X] - q[0]
+		var ey: int = hands - q[1]
+		var ez: int = f[D.F_Z] - q[2]
+		var reach: int = e.get("reach", ZIP_REACH)
+		if ex * ex + ey * ey + ez * ez > reach * reach: continue
+		# downhill: toward the lower end (a level line: the way you were moving along it)
+		var dir := 1
+		if dy > 0: dir = -1
+		elif dy == 0 and f[D.F_VX] * dx + f[D.F_VZ] * dz < 0: dir = -1
+		if (dir > 0 and t >= L - ZIP_END) or (dir < 0 and t <= ZIP_END): continue   # (already at the bottom)
+		_consume(f, D.IN_ACTION)
+		f[D.F_POLE] = i
+		f[D.F_PANG] = t
+		f[D.F_PDIR] = dir
+		f[D.F_VX] = 0; f[D.F_VY] = 0; f[D.F_VZ] = 0
+		f[D.F_GROUNDED] = 0
+		f[D.F_MOVE] = -1
+		f[D.F_HITMASK] = 0
+		_set_state(f, D.S_ZIP)
+		_zip_place(s, f, def, e, L, t)
+		s.objs[b + D.O_OWNER] = p
+		s.objs[b + D.O_LAST] = s.frame
+		return true
+	return false
+
+## Hang the rider from the cable at t mm along it, facing downhill.
+static func _zip_place(s: SimState, f: PackedInt32Array, def: Dictionary, e: Dictionary, L: int, t: int) -> void:
+	var q := zip_point(e, L, t)
+	var lim: int = Stage.half(s) - int(def["hurt_radius"])
+	f[D.F_X] = clampi(q[0], -lim, lim)
+	f[D.F_Z] = clampi(q[2], -lim, lim)
+	f[D.F_Y] = q[1] - int(def["hurt_height"]) - 200
+	var a: Array = e["a"]
+	var z: Array = e["b"]
+	var hx: int = (z[0] - a[0]) * f[D.F_PDIR]
+	var hz: int = (z[2] - a[2]) * f[D.F_PDIR]
+	if hx != 0 or hz != 0: f[D.F_FACE] = FX.atan2_q(hx, hz)
+
+## Riding a zip line: slide downhill at the line's speed; Jump hops off, Down / Action / Drop let go, Attack lets
+## go into a flying kick; at the end you drop off with the line's speed.
+static func _zip_tick(s: SimState, p: int, f: PackedInt32Array, def: Dictionary, inp: int) -> void:
+	var i := f[D.F_POLE]
+	var lay: Array = Stage.layout(s).get("objs", [])
+	if obj_kind(s, i) != D.OBJ_ZIP or i >= lay.size():
+		f[D.F_POLE] = -1
+		_set_state(f, D.S_AIR)
+		return
+	var e: Dictionary = lay[i]
+	var L: int = s.objs[i * D.O_SIZE + D.O_A]
+	var spd: int = e.get("speed", ZIP_SPEED)
+	var t := clampi(f[D.F_PANG] + f[D.F_PDIR] * spd, 0, L)
+	f[D.F_PANG] = t
+	_zip_place(s, f, def, e, L, t)
+	f[D.F_VX] = 0; f[D.F_VY] = 0; f[D.F_VZ] = 0
+	if t <= 0 or t >= L:
+		_zip_release(f, e, L, spd, 0)   # the end of the line
+		return
+	if f[D.F_SFRAME] < ZIP_HOLD_MIN: return
+	if _consume(f, D.IN_JUMP):
+		_zip_release(f, e, L, spd, int(def["jump_vel"]) * ZIP_HOP_Q >> 12)
+		return
+	if _consume(f, D.IN_ATTACK):
+		_zip_release(f, e, L, spd, 0)
+		_start_move(s, p, f, def["move_index"]["air_k"])
+		return
+	if (inp & D.IN_DOWN) or _consume(f, D.IN_ACTION | D.IN_DISCARD):
+		_zip_release(f, e, L, spd, 0)
+
+## Off the line, carrying its speed along it (level part only) and vy up.
+static func _zip_release(f: PackedInt32Array, e: Dictionary, L: int, spd: int, vy: int) -> void:
+	var a: Array = e["a"]
+	var z: Array = e["b"]
+	var l := maxi(L, 1)
+	f[D.F_VX] = spd * (z[0] - a[0]) * f[D.F_PDIR] / l
+	f[D.F_VZ] = spd * (z[2] - a[2]) * f[D.F_PDIR] / l
+	f[D.F_VY] = vy
+	f[D.F_GROUNDED] = 0
+	f[D.F_POLE] = -1
+	f[D.F_POLECD] = POLE_COOLDOWN
+	_set_state(f, D.S_AIR)
 
 ## The dock breaks away: everyone is airborne, loose items and stones fall away.
 static func _begin_fall(s: SimState) -> void:
@@ -3713,7 +5095,7 @@ static func _begin_fall(s: SimState) -> void:
 		f[D.F_Z] = clampi(f[D.F_Z], -flim, flim)
 		f[D.F_VY] = 30
 		match f[D.F_STATE]:
-			D.S_IDLE, D.S_RUN, D.S_JUMPSQUAT, D.S_LAND, D.S_GETUP, D.S_POLE, D.S_DOWN, D.S_HANG:
+			D.S_IDLE, D.S_RUN, D.S_JUMPSQUAT, D.S_LAND, D.S_GETUP, D.S_POLE, D.S_DOWN, D.S_HANG, D.S_ZIP:
 				if f[D.F_HP] > 0: _set_state(f, D.S_AIR)
 			D.S_GRABBING:
 				if f[D.F_GRAB] >= 0: _set_state(s.fighters[f[D.F_GRAB]], D.S_AIR)
@@ -3747,7 +5129,11 @@ static func _begin_island(s: SimState) -> void:
 		f[D.F_VX] = 0; f[D.F_VZ] = 0; f[D.F_VY] = 0
 		f[D.F_GROUNDED] = 0
 		f[D.F_POLE] = -1
-		if f[D.F_HP] > 0 and f[D.F_STATE] in [D.S_IDLE, D.S_RUN, D.S_JUMPSQUAT, D.S_LAND, D.S_GETUP, D.S_POLE, D.S_DOWN]:
+		if f[D.F_HP] > 0 and f[D.F_STATE] in [D.S_IDLE, D.S_RUN, D.S_JUMPSQUAT, D.S_LAND, D.S_GETUP, D.S_POLE, D.S_DOWN, D.S_ZIP]:
+			_set_state(f, D.S_AIR)
+		elif f[D.F_STATE] == D.S_GRABBING:   # (a throw under way as the ship goes down: let go, as the skydive does. The held one used to hang 5 m up)
+			if f[D.F_GRAB] >= 0: _set_state(s.fighters[f[D.F_GRAB]], D.S_AIR)
+			f[D.F_GRAB] = -1
 			_set_state(f, D.S_AIR)
 	s.item_spawn_timer = mini(s.item_spawn_timer, 90)
 	_place_props(s)
@@ -3869,7 +5255,7 @@ static func _update_stones(s: SimState) -> void:
 				for p in s.fighters.size():
 					var f: PackedInt32Array = s.fighters[p]
 					if f[D.F_ACTIVE] == 0 or f[D.F_PC] > 0: continue
-					if f[D.F_STATE] in [D.S_KO, D.S_LAUNCHED, D.S_DOWN, D.S_GRABBED]: continue
+					if f[D.F_STATE] in [D.S_KO, D.S_LAUNCHED, D.S_DOWN, D.S_GRABBED, D.S_HELP, D.S_MAGNET] or f[D.F_HP] <= 0: continue
 					var dx := st[D.G_X] - f[D.F_X]
 					var dz := st[D.G_Z] - f[D.F_Z]
 					var dy := st[D.G_Y] - f[D.F_Y]

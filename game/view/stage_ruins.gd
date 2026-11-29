@@ -3,9 +3,22 @@
 ## layout (Stage.LAYOUTS[PH_RUINS]); this file dresses it and animates the rolling boulder
 ## (Stage.boulder_state / boulder_lane / boulder_x) and the spike tiles (Stage.spike_state / spike_set).
 ## Uses the Clocktower's procedural sandstone and sand textures (tools/make_cobbles.py) and the
-## Skyhook's walkway, hatch and material helpers.
+## Skyhook's walkway, hatch and material helpers. (2026-11-28) The sun idol on its pedestal at the north end of its own
+## lane west of the altar, and its stone ball (_idol_lane, _idol; Stage.roll_state).
 class_name StageRuins
 extends StageClock
+
+# The sun idol and its stone ball (2026-11-28; Stage.roll_state): id_* (names no other class uses).
+var id_ball: Node3D             # the ball's middle: rising out of the sand at the lane's top, rolling, sinking at its end
+var id_spin: Node3D             # (the model in it, turning as it rolls)
+var id_warn: MeshInstance3D     # the lane marked while it comes
+var id_warn_mat: ShaderMaterial
+var id_dust_top: CPUParticles3D # sand thrown up round the top pit as it rises ...
+var id_dust_end: CPUParticles3D # ... and round the far pit as it sinks
+var id_trail: CPUParticles3D    # dust kicked up behind it as it rolls
+var id_ready: MeshInstance3D    # round the pedestal while the idol can be hit
+var id_glow: OmniLight3D        # the idol lighting up when it's hit
+var id_shine: StandardMaterial3D   # a halo behind the sun's face, glowing then
 
 var boulder: Node3D
 var boulder_mesh: MeshInstance3D
@@ -35,13 +48,15 @@ func build() -> void:
 	_avenues(half)
 	_spikes(lay["spikes"])
 	_columns(lay["poles"])
-	_ruin_blocks(lay["plats"])
+	_ruin_blocks(lay["plats"].slice(0, Stage.RUINS_IDOL_PLAT))   # (the idol's pedestal: the model, below)
 	_hatches(lay.get("hatches", []))
 	_temple(half)
 	_dunes(half)
 	_boulder()
 	if lay.get("fire_face", false): _fire_face()
 	if lay.get("slot", false): _slot_machine()
+	_idol_lane()
+	_idol()
 	cur = self
 
 ## Clear desert sky, high hot sun, warm bounce light.
@@ -206,7 +221,7 @@ func _columns(list: Array) -> void:
 		cur.add_child(grp)
 		var base := FighterView.sim_to_world(pole[0], 0, pole[1])
 		var r := Sim.POLE_R / 1000.0 * 1.5
-		_box(Vector3(r * 3.2, 0.5, r * 3.2), base + Vector3(0, 0.25, 0), stone, Vector3.ZERO)
+		_box(Vector3(r * 2.6, 0.5, r * 2.6), base + Vector3(0, 0.25, 0), stone, Vector3.ZERO)   # (2026-11-28: narrower, off the idol's lane)
 		var drums := 6
 		for k in drums:
 			var d := _cyl(r, r * 1.05, 0.98, base + Vector3(0, 0.5 + k + 0.49, 0), stone, Vector3(0, k * 0.3, 0), 16, grp)
@@ -449,6 +464,208 @@ func _slot_machine() -> void:
 	var knob := MeshInstance3D.new(); var ks := SphereMesh.new(); ks.radius = 0.12; ks.height = 0.24
 	knob.mesh = ks; knob.material_override = red; knob.position = Vector3(x + 0.3, 1.68, -1.15); cur.add_child(knob)
 
+# ------------------------------------------------------------------- the sun idol and its stone ball (2026-11-28)
+## The idol's lane (Stage.ROLL_LANE): a strip of darker sun-worn stone between dark kerbs studded with gold, running
+## north-south west of the altar (the avenues' ruts cross it on top); a hollow of dark sand ringed with stones at each
+## end (the ball rises out of the top one and sinks into the far one); the warning stripes over it, hidden.
+func _dust(amount: int, life: float, extents: Vector3, speed: float, col: Color, size: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.emitting = false
+	p.local_coords = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = extents
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 70.0
+	p.initial_velocity_min = speed * 0.4
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0, -1.2, 0)
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.5
+	var qm := SphereMesh.new()   # (round puffs: flat squares read as blocks)
+	qm.radius = size * 0.4; qm.height = size * 0.8; qm.radial_segments = 8; qm.rings = 4
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = col
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.set_meta("painted", true)
+	qm.material = dm
+	p.mesh = qm
+	p.color_ramp = Gradient.new()
+	p.color_ramp.set_color(0, Color(1, 1, 1, 1))
+	p.color_ramp.set_color(1, Color(1, 1, 1, 0))
+	dm.vertex_color_use_as_albedo = true
+	dm.albedo_color = Color(1, 1, 1, 1)
+	p.color = col
+	return p
+
+func _idol_lane() -> void:
+	var x: float = Stage.ROLL_X / 1000.0
+	var zn: float = -Stage.ROLL_LANE[3] / 1000.0   # (world z of its north end ...
+	var zs: float = -Stage.ROLL_LANE[2] / 1000.0   # ... and its south end)
+	var w: float = (Stage.ROLL_LANE[1] - Stage.ROLL_LANE[0]) / 1000.0
+	var ln := zs - zn
+	var zc := (zn + zs) / 2.0
+	var lane := _pbr("ruins_lane", "slab", 1.4, 0.0, Color(0.8, 0.6, 0.38))
+	var kerb := _plain("ruins_kerb", Color(0.42, 0.3, 0.2), 0.0, 0.9)
+	var gold := _plain("ruins_gold", Color(0.9, 0.68, 0.25), 1.0, 0.3)
+	var sand := _plain("ruins_pit", Color(0.55, 0.42, 0.28), 0.0, 1.0)
+	_box(Vector3(w, 0.016, ln), Vector3(x, 0.004, zc), lane)
+	for sx in [-1.0, 1.0]:
+		_box(Vector3(0.14, 0.05, ln + 0.1), Vector3(x + sx * (w / 2 + 0.03), 0.022, zc), kerb)
+		var nk := int(ln / 1.2)
+		for k in nk:
+			_cyl(0.07, 0.07, 0.03, Vector3(x + sx * (w / 2 - 0.16), 0.02, zn + (k + 0.5) * ln / nk), gold, Vector3.ZERO, 8)
+	var r := Stage.ROLL_R / 1000.0
+	for pz in [Stage.ROLL_TOP, Stage.ROLL_END]:
+		var p := FighterView.sim_to_world(Stage.ROLL_X, 0, pz)
+		_cyl(r * 1.02, r * 1.02, 0.02, p + Vector3(0, 0.016, 0), sand, Vector3.ZERO, 24)
+		var ring := MeshInstance3D.new()
+		var tor := TorusMesh.new()
+		tor.inner_radius = r * 1.02; tor.outer_radius = r * 1.22; tor.rings = 32; tor.ring_segments = 10
+		ring.mesh = tor
+		ring.material_override = kerb
+		ring.scale = Vector3(1, 0.35, 1)
+		ring.position = p + Vector3(0, 0.02, 0)
+		cur.add_child(ring)
+	id_warn_mat = _stripe_mat()
+	id_warn = _flat_rect(Vector3(x, 0.03, zc), w, ln, id_warn_mat, false)
+	id_warn.visible = false
+
+## The idol (PropModels "ruins_idol", fitted to its pedestal's block: Stage.RUINS_IDOL_PLAT; its face toward its lane), a
+## halo behind its face and a warm light that flare when it's hit, a green ring round it on the paving while it can be;
+## the stone ball (PropModels "ruins_boulder") and its dust.
+func _idol() -> void:
+	var p: Array = Stage.LAYOUTS[Stage.PH_RUINS]["plats"][Stage.RUINS_IDOL_PLAT]
+	var c := FighterView.sim_to_world((p[0] + p[1]) / 2, 0, (p[2] + p[3]) / 2)
+	var w: float = (p[1] - p[0]) / 1000.0
+	var d: float = (p[3] - p[2]) / 1000.0
+	var top: float = p[4] / 1000.0
+	if PropModels.has("ruins_idol"):
+		var m := PropModels.fit("ruins_idol", Vector3(w + 0.15, top, d + 0.15))
+		m.position = c
+		cur.add_child(m)
+	else:
+		var stone := _pbr("ruins_block", "slab", 1.4, 0.0, Color(0.96, 0.84, 0.66))
+		_box(Vector3(w, top * 0.4, d), c + Vector3(0, top * 0.2, 0), stone)
+		var disc := _cyl(w * 0.5, w * 0.5, 0.2, c + Vector3(0, top * 0.7, 0), sun_disc_mat, Vector3(PI / 2, 0, 0), 24)
+		disc.material_override = sun_disc_mat
+	id_shine = _dk_glow(Color(1.0, 0.8, 0.3), 0.0, 0.0)
+	var halo := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = w * 0.62; hm.height = w * 1.24; hm.radial_segments = 20; hm.rings = 10
+	halo.mesh = hm
+	halo.material_override = id_shine
+	halo.scale = Vector3(1, 1, 0.25)
+	halo.position = c + Vector3(0, top * 0.72, -d * 0.15)
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cur.add_child(halo)
+	id_glow = OmniLight3D.new()
+	id_glow.light_color = Color(1.0, 0.75, 0.3)
+	id_glow.light_energy = 0.0
+	id_glow.omni_range = 7.0
+	id_glow.position = c + Vector3(0, top * 0.75, d * 0.8)
+	cur.add_child(id_glow)
+	id_ready = _dk_ring(maxf(w, d) / 2 + 0.5, 0.12, _dk_glow(Color(0.35, 1.0, 0.45), 2.0, 0.7))
+	id_ready.position = c + Vector3(0, 0.03, 0)
+	# the ball
+	var r := Stage.ROLL_R / 1000.0
+	id_ball = Node3D.new()
+	cur.add_child(id_ball)
+	id_spin = Node3D.new()
+	id_ball.add_child(id_spin)
+	if PropModels.has("ruins_boulder"):
+		var bm := PropModels.fit("ruins_boulder", Vector3(r * 2, r * 2, r * 2))
+		bm.position = Vector3(0, -r, 0)   # (fit() stands it on its foot: its middle on the pivot)
+		id_spin.add_child(bm)
+	else:
+		var mi := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = r; sm.height = r * 2
+		mi.mesh = sm
+		mi.material_override = _pbr("ruins_boulder", "slab", 0.9, 0.0, Color(0.9, 0.72, 0.45))
+		id_spin.add_child(mi)
+	id_trail = _dust(60, 0.9, Vector3(r * 0.6, 0.05, 0.2), 1.6, Color(0.85, 0.72, 0.55, 0.45), 0.7)
+	id_trail.position = Vector3(0, -r + 0.1, 0)
+	id_ball.add_child(id_trail)
+	id_ball.visible = false
+	id_dust_top = _dust(70, 1.1, Vector3(r * 1.1, 0.05, r * 1.1), 2.4, Color(0.85, 0.72, 0.55, 0.5), 0.8)
+	id_dust_top.position = FighterView.sim_to_world(Stage.ROLL_X, 100, Stage.ROLL_TOP)
+	cur.add_child(id_dust_top)
+	id_dust_end = _dust(70, 1.1, Vector3(r * 1.1, 0.05, r * 1.1), 2.4, Color(0.85, 0.72, 0.55, 0.5), 0.8)
+	id_dust_end.position = FighterView.sim_to_world(Stage.ROLL_X, 100, Stage.ROLL_END)
+	cur.add_child(id_dust_end)
+
+## The idol and its ball each frame: rising out of the top pit shuddering (the lane striped from it down to the far end,
+## the stripes running its way), rolling down the lane with the sim (turning as it goes, dust behind it), sinking into the
+## far pit; the idol's flare when it's hit; the ready ring.
+func _id_update(s: SimState) -> void:
+	if id_ball == null: return
+	var st := Stage.roll_state(s)
+	var a := Stage.idol_ago(s)
+	var r := Stage.ROLL_R / 1000.0
+	var x := Stage.ROLL_X / 1000.0
+	id_ball.visible = st != 0
+	if st == 1:
+		var u := clampf(float(a) / (Stage.ROLL_WARN * 0.8), 0.0, 1.0)
+		id_ball.position = Vector3(x + sin(phase_t * 47.0) * 0.03, lerpf(-r * 1.1, r, u * u * (3.0 - 2.0 * u)), -Stage.ROLL_TOP / 1000.0)
+		id_spin.rotation = Vector3(sin(phase_t * 9.0) * 0.06, 0, cos(phase_t * 7.0) * 0.05)
+	elif st == 2:
+		var wz := -Stage.roll_z(s) / 1000.0
+		id_ball.position = Vector3(x, r, wz)
+		id_spin.rotation = Vector3((wz + Stage.ROLL_TOP / 1000.0) / r, 0, 0)
+	elif st == 3:
+		var u := clampf(float(a - Stage.ROLL_WARN - Stage.ROLL_TIME) / Stage.ROLL_SINK, 0.0, 1.0)
+		id_ball.position = Vector3(x + sin(phase_t * 41.0) * 0.02, lerpf(r, -r * 1.15, pow(u, 1.4)), -Stage.ROLL_END / 1000.0)
+	id_trail.emitting = st == 2
+	id_dust_top.emitting = st == 1
+	id_dust_end.emitting = st == 3 and a < Stage.ROLL_WARN + Stage.ROLL_TIME + Stage.ROLL_SINK * 0.7
+	id_warn.visible = st == 1 or st == 2
+	if id_warn.visible:
+		# from the ball (its top pit while it rises) down to the far end
+		var from := -(Stage.roll_z(s) if st == 2 else Stage.ROLL_TOP) / 1000.0 - r
+		var to := -Stage.ROLL_LANE[2] / 1000.0
+		var full := (Stage.ROLL_LANE[3] - Stage.ROLL_LANE[2]) / 1000.0
+		var ln := maxf(to - from, 0.05)
+		id_warn.scale = Vector3(ln / full, 1, 1)
+		id_warn.position.z = (from + to) / 2.0
+		id_warn_mat.set_shader_parameter("a", (0.75 + 0.25 * sin(phase_t * 14.0)) if st == 1 else 0.55)
+		id_warn_mat.set_shader_parameter("t", phase_t)
+		id_warn_mat.set_shader_parameter("dir", -1.0)
+		id_warn_mat.set_shader_parameter("reps", ln * 1.1)
+	var flare := 0.0
+	if a >= 0 and a < 40: flare = 1.0 - a / 40.0
+	if st == 1 or st == 2: flare = maxf(flare, 0.35 + 0.25 * sin(phase_t * 12.0))
+	id_glow.light_energy = 4.0 * flare
+	id_shine.emission_energy_multiplier = 3.0 * flare
+	id_shine.albedo_color.a = 0.55 * flare
+	id_ready.visible = st == 0 and Sim.obj_field(s, Stage.RUINS_IDOL, D.O_TIMER) == 0 and not Stage.idol_locked(s)
+
+## (2026-11-28) A column standing between the camera and the idol (while it can be hit) or its ball (while it's out)
+## fades too, as for the fight (the west column stands in front of the idol from the usual camera).
+func update_occlusion(cam: Vector3, target: Vector3, delta: float) -> void:
+	var tgs: Array = [target]
+	if id_ball != null and id_ball.visible: tgs.append(id_ball.global_position)
+	if id_ready != null and id_ready.visible: tgs.append(id_ready.global_position)
+	if tgs.size() == 1:
+		super.update_occlusion(cam, target, delta)
+		return
+	var a := Vector2(cam.x, cam.z)
+	for g in pole_groups:
+		if not g["node"].is_visible_in_tree(): continue
+		var p := Vector2(g["pos"].x, g["pos"].z)
+		var blocking := false
+		for tg in tgs:
+			var b := Vector2(tg.x, tg.z)
+			var ab := b - a
+			var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
+			if p.distance_to(a + ab * t) < 2.2 and t < 0.92: blocking = true
+		g["fade"] = move_toward(g["fade"], 0.22 if blocking else 1.0, delta * 3.0)
+		for m in g["mats"]:
+			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED if g["fade"] >= 0.999 else BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.albedo_color.a = g["fade"]
+
 func _update_contraptions(s: SimState) -> void:
 	if face_eyes:
 		var fs := Stage.fire_state(s)
@@ -505,8 +722,12 @@ func update_phase(s: SimState, delta: float) -> void:
 			tile["mat"].emission_energy_multiplier = (0.6 + 0.6 * sin(phase_t * 18.0)) if on and sst == 1 else 0.0
 	sun_disc_mat.emission_energy_multiplier = 0.05 + 0.04 * sin(phase_t * 1.3)
 	_update_contraptions(s)
+	_id_update(s)
 
 func shake(s: SimState) -> float:
+	var rs := Stage.roll_state(s)
+	if rs == 1: return 0.035   # (the idol's ball grinding up out of the sand ...
+	if rs == 2: return 0.05    #  ... and thundering down its lane)
 	var bst := Stage.boulder_state(s)
 	if bst == 1: return 0.03
 	if bst == 2: return 0.06

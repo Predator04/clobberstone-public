@@ -189,7 +189,7 @@ func _items_album_and_mixing() -> void:
 	var r0 := Progress.mix("bomb", "hammer")
 	_check(not r0["ok"] and Progress.coins() == 0, "can't mix an unfound part")
 	var r1 := Progress.mix("bomb", "gust_fan")
-	_check(not r1["ok"] and int(r1["cost"]) == 1800 and Progress.coins() == 0, "not enough coins: %s" % str(r1))
+	_check(not r1["ok"] and int(r1["cost"]) == 0 and int(r1["need"]) == 1800 and Progress.coins() == 0, "not enough coins: nothing spent, 1800 needed (%s)" % str(r1))
 	Progress.give_coins(10000, "test purse")
 	_check(Progress.coins() == 10000, "give_coins")
 	Progress.album_record({"sword": {"found": 1}})
@@ -277,6 +277,12 @@ func _mastery_and_remix() -> void:
 	Progress.save()
 	Progress._loaded = false
 	_check(Progress.mastery(fid)["level"] == 8 and Progress.remix_best_rank() == "A", "mastery and Remix records round-trip the save")
+	# the milestones already paid round-trip too: after a reload, the next fight must not pay them all again
+	var coins_before := Progress.coins()
+	var toasts_before := Progress.toasts.size()
+	Progress.event("fight_end", {"fid": fid, "won": false, "kos": 0, "dmg": 0, "items": 0})
+	var paid_again := Progress.coins() - coins_before
+	_check(paid_again < 200 and Progress.toasts.size() - toasts_before == 0, "after a reload no mastery milestone is paid twice (coins +%d, %d new mastery toasts)" % [paid_again, Progress.toasts.size() - toasts_before])
 	print("  mastery: %s lv %d (%s), %s lv %d, %d coins" % [fid, Progress.mastery(fid)["level"], Progress.mastery_title(fid), other, Progress.mastery(other)["level"], Progress.coins()])
 
 ## Weekly challenges: three different ones, the same for the same week, counted from the week's start, paid once.

@@ -154,7 +154,8 @@ static func set_pinned(path: String, on: bool) -> bool:
 	elif c.has_section_key("pins", fn):
 		c.erase_section_key("pins", fn)
 	_save_cfg(c)
-	if not on: _prune()
+	# (no pruning on UNPIN: with the store full, the replay just unpinned was the oldest loose one and was deleted on
+	# the spot, under the player's cursor. It now stays until the next match is saved, and can be pinned again)
 	return true
 
 ## A replay that drifted while playing (its stored checksums no longer match): listed as unplayable from now on.

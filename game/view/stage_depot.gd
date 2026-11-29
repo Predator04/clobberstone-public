@@ -2,7 +2,8 @@
 ## sim layout (Stage.LAYOUTS[PH_DEPOT]); this file dresses it and animates the two conveyor belts
 ## (Stage.belt_speed), the gantry crane and the ring that marks where its crate will land
 ## (Stage.crane_state / crane_spot). Reuses the Skyhook sky, lamp posts, crate stacks and walkway,
-## and the Clocktower's procedural stone textures.
+## and the Clocktower's procedural stone textures. (2026-11-28) The cargo cart on its track along the north side (_track,
+## _cart; Stage.cart_state), railway-signal models on the poles.
 class_name StageDepot
 extends StageClock
 
@@ -16,6 +17,15 @@ var marker: MeshInstance3D
 var marker_mat: StandardMaterial3D
 var beacons: Array = []         # [Node3D spinner, OmniLight3D]
 var crane_pos := Vector2.ZERO
+# The cargo cart (2026-11-28; Stage.cart_state): ct_* (names no other class uses).
+var ct_root: Node3D             # the cart (model), sliding along its track
+var ct_lamps: Array = []        # its flashing beacons' glow materials
+var ct_light: OmniLight3D
+var ct_warn: MeshInstance3D     # the track ahead of it striped (the warning)
+var ct_warn_mat: ShaderMaterial
+var ct_sparks: CPUParticles3D
+var ct_ready: MeshInstance3D    # round it while it can be sent
+var ct_x := 0.0
 
 const CRANE_Y := 14.0           # height of the bridge girder (m): above the camera, out of the way
 
@@ -31,12 +41,146 @@ func build() -> void:
 	_yard(half)
 	_belts(lay["belts"])
 	_warehouses(half)
-	_poles(lay["poles"])
-	_platforms(lay["plats"])
+	_poles(lay["poles"], "depot_signal", SIGNAL_H, SIGNAL_R)   # (2026-11-28: railway signals on the poles)
+	_platforms(lay["plats"].slice(0, Stage.CART_PLAT_W))   # (the parked cart's blocks: the cart model, below)
 	_hatches(lay.get("hatches", []))
 	_crane(half)
 	_marker()
+	_track()
+	_cart()
 	cur = self
+
+const SIGNAL_H := 6.4           # the signal model on the poles: shorter and thinner than a lamp post (fitted to the
+const SIGNAL_R := 0.18          # sim's pole its lamp head was 2.7 m across); its base still covers the pole
+
+# ------------------------------------------------------------------- the cargo cart (2026-11-28)
+## The cart's track along the yard's north side beside the north belt (Stage.TRACK): two steel rails on dark sleepers,
+## flush with the concrete, yellow lines down its sides and a striped bumper at each end.
+const CT_GAUGE := 1.2
+func _track() -> void:
+	var steel := _plain("belt_steel", Color(0.32, 0.33, 0.35), 0.9, 0.35)
+	var wood := _plain("ct_sleeper", Color(0.3, 0.2, 0.13), 0.0, 0.9)
+	var paint := _plain("yard_paint", Color(0.95, 0.75, 0.15), 0.0, 0.7)
+	var red := _plain("ct_red", Color(0.85, 0.15, 0.1), 0.0, 0.6)
+	var white := _plain("ct_white", Color(0.92, 0.9, 0.85), 0.0, 0.6)
+	var x0: float = Stage.TRACK[0] / 1000.0
+	var x1: float = Stage.TRACK[1] / 1000.0
+	var zc: float = -Stage.CART_Z / 1000.0
+	var zw: float = (Stage.TRACK[3] - Stage.TRACK[2]) / 1000.0
+	var ln := x1 - x0
+	var nk := int(ln / 0.6)
+	for k in nk + 1:
+		_box(Vector3(0.24, 0.014, CT_GAUGE + 0.4), Vector3(x0 + k * ln / nk, 0.007, zc), wood)
+	for sd in [-1.0, 1.0]:
+		_box(Vector3(ln + 0.3, 0.03, 0.08), Vector3((x0 + x1) / 2, 0.015, zc + sd * CT_GAUGE / 2), steel)
+		_box(Vector3(ln + 0.3, 0.012, 0.07), Vector3((x0 + x1) / 2, 0.006, zc + sd * (zw / 2 - 0.035)), paint)
+	for ex in [x0 - 0.12, x1 + 0.12]:
+		for k in 4:
+			_box(Vector3(0.14, 0.1, zw / 4 - 0.02), Vector3(ex, 0.05, zc - zw / 2 + (k + 0.5) * zw / 4), red if k % 2 == 0 else white)
+	ct_warn_mat = _stripe_mat()
+	ct_warn_mat.set_shader_parameter("reps", 12.0)
+	ct_warn = _flat_rect(Vector3((x0 + x1) / 2, 0.035, zc), 1.0, zw, ct_warn_mat)
+	ct_warn.visible = false
+
+## The cart (PropModels "depot_cart", fitted to the parked block's height: Stage.CART_TOP is its crates' top; the
+## rails it was modelled standing on are cut off, the track is drawn) with four beacons that flash while it's coming
+## (and a warm light), sparks off its wheels as it rolls, a green ring round it on the concrete while it can be sent.
+func _cart() -> void:
+	var top := Stage.CART_TOP / 1000.0
+	var len := Stage.CART_HL * 2 / 1000.0
+	var wid := Stage.CART_HW * 2 / 1000.0
+	ct_root = Node3D.new()
+	cur.add_child(ct_root)
+	if PropModels.has("depot_cart"):
+		var m := PropModels.fit("depot_cart", Vector3(0, top, 0))
+		ct_root.add_child(m)
+		var cut := _split_model(m, func(f: Vector3) -> bool: return f.y < 0.06, 20)
+		if not cut.is_empty():
+			(cut[0] as MeshInstance3D).free()
+			m.position.y = -0.04   # (its wheels down onto the drawn rails)
+	else:
+		var yellow := _plain("crane_paint", Color(0.92, 0.66, 0.12), 0.4, 0.5)
+		var crate := _pbr("crate", "deck", 0.9, 0.0, Color(0.85, 0.66, 0.45))
+		_box(Vector3(len, 0.5, wid), Vector3(0, 0.45, 0), yellow).reparent(ct_root, false)
+		_box(Vector3(len * 0.45, top - 0.7, wid * 0.8), Vector3(len * 0.22, 0.7 + (top - 0.7) / 2, 0), crate).reparent(ct_root, false)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var g := _dk_glow(Color(1.0, 0.55, 0.1), 0.5, 0.0)
+			var b := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.1; sm.height = 0.2
+			b.mesh = sm
+			b.material_override = g
+			b.position = Vector3(sx * (len / 2 - 0.15), top * 0.72, sz * (wid / 2 - 0.12))
+			b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ct_root.add_child(b)
+			ct_lamps.append(g)
+	ct_light = OmniLight3D.new()
+	ct_light.light_color = Color(1.0, 0.6, 0.15)
+	ct_light.light_energy = 0.0
+	ct_light.omni_range = 6.0
+	ct_light.position = Vector3(0, top + 0.6, 0)
+	ct_root.add_child(ct_light)
+	ct_sparks = CPUParticles3D.new()
+	ct_sparks.position = Vector3(0, 0.1, 0)
+	ct_sparks.emitting = false
+	ct_sparks.amount = 50
+	ct_sparks.lifetime = 0.4
+	ct_sparks.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	ct_sparks.emission_box_extents = Vector3(len / 2, 0.02, CT_GAUGE / 2)
+	ct_sparks.direction = Vector3(0, 1, 0)
+	ct_sparks.spread = 60.0
+	ct_sparks.initial_velocity_min = 1.5
+	ct_sparks.initial_velocity_max = 3.5
+	ct_sparks.gravity = Vector3(0, -9.0, 0)
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.06, 0.06)
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mm.vertex_color_use_as_albedo = true
+	mm.set_meta("painted", true)
+	qm.material = mm
+	ct_sparks.mesh = qm
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1.6, 1.2, 0.5))
+	ramp.set_color(1, Color(0.6, 0.3, 0.1, 0.0))
+	ct_sparks.color_ramp = ramp
+	ct_root.add_child(ct_sparks)
+	ct_ready = _dk_ring(len / 2 + 0.35, 0.12, _dk_glow(Color(0.35, 1.0, 0.45), 2.0, 0.7))
+	ct_ready.reparent(ct_root, false)
+	ct_ready.position = Vector3(0, 0.03, 0)
+	ct_x = Stage.CART_WEST / 1000.0
+	ct_root.position = Vector3(ct_x, 0, -Stage.CART_Z / 1000.0)
+
+## The cart each frame: where it is on its track (with the sim; a little rock as it rolls), the beacons, the track
+## striped ahead of it while it's coming, sparks, the ready ring.
+func _ct_update(s: SimState, delta: float) -> void:
+	if ct_root == null: return
+	var st := Stage.cart_state(s)
+	ct_x = Stage.cart_x(s) / 1000.0
+	ct_root.position = Vector3(ct_x, 0, -Stage.CART_Z / 1000.0)
+	ct_root.rotation.x = sin(phase_t * 40.0) * 0.012 if st == 2 else 0.0
+	var flash := st == 1 or st == 2
+	var on := flash and fmod(phase_t * 6.0, 1.0) < 0.5
+	for g in ct_lamps:
+		(g as StandardMaterial3D).emission_energy_multiplier = 4.0 if on else 0.5
+		(g as StandardMaterial3D).albedo_color.a = 1.0 if on else 0.55
+	ct_light.light_energy = 2.5 if on else 0.0
+	ct_sparks.emitting = st == 2
+	# the warning: the track between the cart and where it's going, striped the way it will come
+	ct_warn.visible = st == 1
+	if st == 1:
+		var to := (Stage.CART_EAST if Stage.cart_dir(s) > 0 else Stage.CART_WEST) / 1000.0
+		var a := minf(ct_x, to) - Stage.CART_HL / 1000.0
+		var b := maxf(ct_x, to) + Stage.CART_HL / 1000.0
+		ct_warn.scale = Vector3(b - a, 1, 1)
+		ct_warn.position.x = (a + b) / 2
+		ct_warn_mat.set_shader_parameter("a", 0.8 + 0.2 * sin(phase_t * 14.0))
+		ct_warn_mat.set_shader_parameter("t", phase_t)
+		ct_warn_mat.set_shader_parameter("dir", float(Stage.cart_dir(s)))
+		ct_warn_mat.set_shader_parameter("reps", (b - a) * 1.2)
+	ct_ready.visible = st == 0 and Sim.obj_field(s, Stage.DEPOT_CART, D.O_TIMER) == 0
 
 func _yard(half: float) -> void:
 	var concrete := _pbr("concrete", "slab", 3.0, 0.0, Color(0.62, 0.62, 0.64))
@@ -253,8 +397,10 @@ func update_phase(s: SimState, delta: float) -> void:
 		var pulse := 0.5 + 0.5 * sin(phase_t * (10.0 if cst == 1 else 22.0))
 		marker_mat.albedo_color.a = 0.45 + 0.45 * pulse
 		marker.scale = Vector3(1, 0.1, 1) * (1.0 + 0.08 * pulse)
+	_ct_update(s, delta)
 
 func shake(s: SimState) -> float:
+	if Stage.cart_state(s) == 2: return 0.03   # (the cart thundering down its track)
 	var t := s.stage_timer % Stage.CRANE_EVERY
 	if Stage.layout(s).has("drops") and s.hazards == 1 and t >= Stage.CRANE_DROP_AT + 34 and t < Stage.CRANE_DROP_AT + 44: return 0.08
 	return 0.0

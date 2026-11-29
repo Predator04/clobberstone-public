@@ -26,14 +26,19 @@ const MODES := [
 	["quit", "QUIT", "See you next time!"],
 ]
 const STAGE_TIPS := [
-	"After a minute the dock breaks loose: a skydiving fight, then an airship's deck.",
-	"Steam vents, and once a minute molten metal floods the floor. Get up high!",
-	"Every 45 seconds the clock's great hand sweeps the square. Jump it! At midnight, 90 seconds in, hour stones rise and the hand speeds up.",
-	"Conveyor belts that reverse, and a crane dropping crates on a marked spot.",
-	"Big waves sweep the deck; at a minute the ship breaks up on Castaway Island.",
-	"A boulder rolls down an avenue every 15 seconds, and spike traps.",
-	"A sheet-ice floor you slide on, and icicles falling on ringed spots. At 90 seconds a blizzard blows in: gusts slide you across the ice.",
-	"Blocks rising and sinking under your feet, and a giant claw sweeping the floor.",
+	"Hit the cargo winch to swing its net across the dock, and ride the zip line down from the airship's gondola. After a minute the dock breaks loose: a skydiving fight, then an airship's deck.",
+	"Pull the ladle's chain lever and it pours molten iron along the marked channel. Steam vents, and once a minute molten metal floods the floor: get up high!",
+	"Ring the bell and its shockwave knocks over everyone near it: jump it! Every 45 seconds the clock's great hand sweeps the square. At midnight, 90 seconds in, hour stones rise and the hand speeds up.",
+	"Hit the cargo cart and it races down its track, ramming anyone in the way. Conveyor belts that reverse, and a crane dropping crates on a marked spot.",
+	"Big waves sweep the deck. Hit the ship's wheel and she heels over: the boom swings across the stern and sweeps the cabin roof. At a minute she breaks up on Castaway Island: dig up the X!",
+	"Hit the sun idol and a stone ball rolls down its lane, bowling over anyone in it. A boulder rolls down an avenue every 15 seconds, and spike traps.",
+	"Hit the snowball cannon and it's yours: it aims at your nearest foe and fires a volley. A sheet-ice floor you slide on, and icicles falling on ringed spots. At 90 seconds a blizzard blows in: gusts slide you across the ice.",
+	"Pinball bumpers bounce away anyone who touches them. Blocks rising and sinking under your feet, and a giant claw sweeping the floor.",
+	"A speeding train. When the whistle blows, get off the boxcar roofs before a low bridge sweeps them! Hit the signal lever to switch to the viaduct: no bridges there, but the train rattles you across the deck.",
+	"A haunted hall at midnight. When a chandelier creaks, get out of its ring! Hit the gargoyle lever to drop whoever stands on the trapdoors into the cellar, and stand on a rug as the bookcases turn to pop out on the other side.",
+	"Log decks high in the jungle trees. Three hits snap a rope bridge and whoever is on it drops to the net below: jump on a mushroom to bounce back up. Ride the zip line across, and when a branch shakes, get out of its ring before the coconuts fall!",
+	"A junkyard at sunset. Hit the blue control booth and the magnet crane is yours for 8 seconds: it hunts your nearest foe, lifts them and drops them. Keep off the conveyor's far end and get out of the crusher's jaws when it hisses!",
+	"An aquarium hall on the sea floor. Hit the red valve to flood it for 10 seconds: wading is slow, jumps float and a current swirls everyone round. Crack the fish tanks to burst them, keep off the bubbling geysers, and get out of the giant clam's mouth before it snaps shut!",
 ]
 const GRID_COLS := 5      # select grid: 12 fighters + RANDOM in three rows between the side panels
 const TILE_W := 158
@@ -192,10 +197,12 @@ func _ready() -> void:
 		if where == "graphics":   # back from the benchmark
 			_show_gfx()
 			return
-		mode = "versus"
+		# (after a QUICK FIGHT, CHANGE FIGHTERS picks P1's fighter for another Quick Fight: it used to land in Versus,
+		# with Normal CPUs that don't hang back, no respawns and first to two rounds, without a word)
+		mode = "quick" if where == "quick" else "versus"
 		var nf := FighterDB.defs.size()
 		for p in mini(4, GameConfig.menu_picks.size()): pick[p] = clampi(int(GameConfig.menu_picks[p]), 0, nf - 1)
-		for p in range(1, 4): joined[p] = p < GameConfig.menu_joined.size() and bool(GameConfig.menu_joined[p])
+		for p in range(1, 4): joined[p] = mode == "versus" and p < GameConfig.menu_joined.size() and bool(GameConfig.menu_joined[p])
 		cpu_picks = GameConfig.menu_cpus.duplicate()
 		if where == "stage": _show_stage()
 		else: _show_select()
@@ -288,7 +295,8 @@ func _show_main() -> void:
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	dp.add_child(desc)
-	var hint := UiTheme.body("Pads: D-pad / stick + A      Keyboard: arrows / WASD + Enter      F11: fullscreen", 20)
+	# (no key pressed this session, a handheld or a pad-only couch: pad words only)
+	var hint := UiTheme.body("Pads: D-pad / stick + A      Keyboard: arrows / WASD + Enter      F11: fullscreen" if LocalInput.kb_seen else "D-pad / stick: choose      A: select      B: back", 20)
 	hint.position = Vector2(60, 1010)
 	layer.add_child(hint)
 	var sel := 0
@@ -494,8 +502,12 @@ func _pick_mode(id: String) -> void:
 				qb.focus_exited.connect(func():
 					quit_armed = false
 					if is_instance_valid(qb): qb.text = "QUIT", CONNECT_ONE_SHOT)
-		"options": _show_options()
-		"daily", "extras": ExtrasMenu.open(self, id)   # Daily Brawl / the challenge board and extras (view/extras_menu.gd)
+		"options":
+			mode = id   # (back on the main menu, the focus returns here, not to the last mode played)
+			_show_options()
+		"daily", "extras":
+			mode = id
+			ExtrasMenu.open(self, id)   # Daily Brawl / the challenge board and extras (view/extras_menu.gd)
 		"howto":   # the lesson: Training with the last fighter picked, against the next one standing still
 			mode = id
 			_go(["--local", "--tutorial", "--p1=%d" % pick[0], "--p2=%d" % ((pick[0] + 1) % FighterDB.defs.size())])
@@ -507,7 +519,7 @@ func _pick_mode(id: String) -> void:
 			var n := FighterDB.defs.size()
 			if not GameConfig.picked_before:   # (the very first time: a random fighter)
 				pick[0] = randi() % n
-				costume[0] = 0
+			costume[0] = _start_costume(0)
 			var qa := ["--local", "--quick", "--p1=%d" % pick[0], "--solo", "--stage=-1"]
 			if int(GameConfig.rec.get("fights", 0)) == 0: qa.append("--first-hint")
 			stage_pick = GameConfig.last_stage   # (not the random stage: Versus keeps its own)
@@ -526,8 +538,11 @@ func _show_select() -> void:
 	_set_bg("res://assets/ui/title_bg.jpg", 0.62)
 	locked = [false, false, false, false]
 	proceed_at = -1.0
+	costume[0] = _start_costume(0)   # (P1's fighter in the colours the WARDROBE picked)
 	for q in range(1, 4):
-		if q >= _max_players(): joined[q] = false
+		if q >= _max_players():
+			joined[q] = false
+			costume[q] = 0
 	_sync_seats()
 	var title := UiTheme.title("CHOOSE YOUR FIGHTER", 64)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -828,6 +843,9 @@ func _refresh_select() -> void:
 		var sd: Dictionary = sides[p]
 		var here: bool = joined[p]
 		sd["v"].modulate.a = 1.0 if here else 0.0
+		# (hidden for real, not just see-through: a see-through 3D portrait still drew its fighter every frame,
+		# three of them in a solo Versus; 2026-11-27)
+		sd["art"].visible = here and int(pick[p]) < FighterDB.defs.size()
 		sd["join"].visible = not here
 		sd["panel"].visible = p < maxi(_max_players(), 2)
 		sd["ready"].visible = here and locked[p] and sd["panel"].visible
@@ -908,7 +926,7 @@ func _move(p: int, d: Vector2i) -> void:
 	c = (c + d.x + GRID_COLS) % GRID_COLS
 	r = (r + d.y + rows) % rows
 	pick[p] = mini(r * GRID_COLS + c, n - 1)
-	costume[p] = 0
+	costume[p] = _start_costume(p)
 	_refresh_select()
 
 ## Action (L) / a pad's Y: the next costume this player has unlocked for the fighter under their cursor.
@@ -932,7 +950,7 @@ func _resolve_random(p: int) -> void:
 		if not clash: break
 		c = (c + 1) % n
 	pick[p] = c
-	costume[p] = 0
+	costume[p] = _start_costume(p)
 
 func _join(p: int) -> void:
 	if screen != SCR_SELECT or p < 1 or p >= _max_players() or joined[p]: return
@@ -973,15 +991,34 @@ func _back(p: int) -> void:
 				proceed_at = -1.0
 				_refresh_select()
 			elif p > 0 and joined[p]:
-				joined[p] = false
 				LocalInput.release(p)   # (that pad or keyboard is free to join again)
-				_refresh_select()
+				_seat_left(p)
 			elif p == 0:
 				_show_main()
 		SCR_STAGE, SCR_ONLINE: _show_select()
 		SCR_OPTIONS: _show_main()
 		SCR_ACCESS: _show_options(true)
 		SCR_GFX: _show_options(false, true)
+
+## A player left the select screen (B, their pad unplugged, their pad handed back to P1): the seat is a CPU again,
+## in the normal colours, and if everyone still here is locked in, the fight starts (it used to wait for someone to
+## press something that no longer did anything).
+func _seat_left(p: int) -> void:
+	joined[p] = false
+	locked[p] = false
+	costume[p] = 0
+	proceed_at = -1.0
+	var all := true
+	for q in 4:
+		if joined[q] and not locked[q]: all = false
+	if all and joined[0]: proceed_at = t + 0.9
+	_refresh_select()
+
+## The colours a seat starts in for its fighter: P1 wears what the WARDROBE says for that fighter (the others, and
+## online, the normal ones: Progress.seat_costumes).
+func _start_costume(p: int) -> int:
+	if p != 0 or int(pick[p]) >= FighterDB.defs.size(): return 0
+	return Progress.chosen_costume(String(FighterDB.defs[pick[p]]["id"]))
 
 func _after_select() -> void:
 	GameConfig.last_p1 = pick[0]
@@ -1010,7 +1047,8 @@ func _after_select() -> void:
 		"online": _show_online()
 		_: _launch()
 
-## STAGE: eight stage cards and Random, the stage's tip, the match rules, and FIGHT!
+## STAGE: the stage cards in two rows with Random (ten and Random: two rows of six, the cards narrower to fit), the
+## stage's tip, the match rules, and FIGHT!
 func _show_stage() -> void:
 	screen = SCR_STAGE
 	_clear()
@@ -1021,16 +1059,18 @@ func _show_stage() -> void:
 	title.size = Vector2(1920, 90)
 	layer.add_child(title)
 	var grid := GridContainer.new()
-	grid.columns = 5
+	var cols := maxi(5, ceili((Stage.STAGES.size() + 1) / 2.0))
+	var card_w := mini(320, (1700 - 18 * (cols - 1)) / cols)
+	grid.columns = cols
 	grid.add_theme_constant_override("h_separation", 18)
 	grid.add_theme_constant_override("v_separation", 18)
-	grid.position = Vector2(110, 140)
+	grid.position = Vector2((1920 - (card_w * cols + 18 * (cols - 1))) / 2, 140)
 	layer.add_child(grid)
 	var focus_me: Button = null
 	for k in Stage.STAGES.size() + 1:
 		var idx: int = k if k < Stage.STAGES.size() else -1
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(320, 230)
+		b.custom_minimum_size = Vector2(card_w, 230)
 		b.text = ""
 		UiTheme.unskew(b)
 		b.toggle_mode = true
@@ -1044,7 +1084,7 @@ func _show_stage() -> void:
 		var p := UiTheme.stage_card(idx)
 		if idx >= 0 and p != "": img.texture = load(p)
 		b.add_child(img)
-		var nl := UiTheme.title(Stage.STAGES[idx][0].to_upper() if idx >= 0 else "RANDOM", 22, UiTheme.INK)
+		var nl := UiTheme.title(Stage.STAGES[idx][0].to_upper() if idx >= 0 else "RANDOM", 22 if card_w >= 300 else 19, UiTheme.INK)
 		nl.add_theme_constant_override("outline_size", 0)
 		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -1523,6 +1563,7 @@ func _opt_act(k: int, dir := 1) -> void:
 		23:
 			GameConfig.text_large = not GameConfig.text_large
 			GameConfig.save_settings()
+			_refocus_k = k
 			call_deferred("_show_access")   # (the page again, in the new size)
 		22:
 			var nc: int = GameConfig.CAPTION_NAMES.size()
@@ -1533,6 +1574,7 @@ func _opt_act(k: int, dir := 1) -> void:
 			GameConfig.language = GameConfig.LANGUAGES[(maxi(GameConfig.LANGUAGES.find(GameConfig.language), 0) + dir + nl) % nl]
 			GameConfig.apply_language()
 			GameConfig.save_settings()
+			_refocus_k = k
 			call_deferred("_show_options")   # (every label on the screen in the new language)
 		24:
 			var nr := GameConfig.renderer_count()
@@ -1569,6 +1611,7 @@ const OPT_VIDEO := [0, 1, 6, 8, 9, 10]   # _opt_label / _opt_act keys, in screen
 ## A settings button: press / left / right change it (k: _opt_label / _opt_act key).
 func _opt_button(k: int, w: float, h := 60.0) -> Button:
 	var b := Button.new()
+	b.set_meta("opt_k", k)
 	b.custom_minimum_size = Vector2(w, h)
 	b.text = _opt_text(k)
 	b.pressed.connect(func():
@@ -1696,6 +1739,7 @@ func _show_options(from_access := false, from_gfx := false) -> void:
 	note.size = Vector2(1200, 100)
 	layer.add_child(note)
 	(acc if from_access else (gfx_btn if from_gfx else lefts[0]) as Button).grab_focus.call_deferred()
+	_refocus()
 
 ## Options > GRAPHICS SETTINGS: the preset and each thing it sets (changing one makes it CUSTOM), a line under them
 ## saying what the one in focus does, the graphics adapter and renderer, and BACK (to OPTIONS). See Gfx.
@@ -1816,6 +1860,18 @@ const ACCESS_TIPS := {
 	15: "Knocked down? Hold any button instead of mashing to get up sooner (as fast as steady mashing, never faster).",
 	22: "Subtitles for the voices, above the player cards: the announcer's calls (ANNOUNCER), or the fighters' lines too (ALL).",
 }
+## A page rebuilt because a setting on it changed (LANGUAGE, TEXT SIZE): the focus goes back to that setting, not the
+## first row (the next press then changed the GRAPHICS preset or SCREEN SHAKE instead; 2026-11-27).
+var _refocus_k := -1
+func _refocus() -> void:
+	if _refocus_k < 0: return
+	var k := _refocus_k
+	_refocus_k = -1
+	for b in layer.find_children("*", "Button", true, false):
+		if b.has_meta("opt_k") and int(b.get_meta("opt_k")) == k:
+			(b as Button).grab_focus.call_deferred()
+			return
+
 func _show_access() -> void:
 	screen = SCR_ACCESS
 	_clear()
@@ -1865,6 +1921,7 @@ func _show_access() -> void:
 	note.modulate.a = 0.75
 	layer.add_child(note)
 	(chain[0] as Button).grab_focus.call_deferred()
+	_refocus()
 
 ## "YOUR NAME" row (options and online screens): the name shown over your fighter and to everyone online.
 ## Saved as you type.
@@ -1978,6 +2035,7 @@ func _launch() -> void:
 			_go(ad)
 		"bossrush": _go(["--local", "--arcade", "--boss-rush", p1])
 		"survival": _go(["--local", "--survival", p1])
+		"quick": _go(["--local", "--quick", p1, "--solo", "--stage=-1"])   # (QUICK FIGHT with a fighter of your choosing)
 		"training":
 			var dummy: int = pick[1] if joined[1] else (pick[0] + 1) % FighterDB.defs.size()
 			_go(["--local", "--training", p1, "--p2=%d" % dummy, "--stage=%d" % stage_pick])
@@ -2340,8 +2398,8 @@ func _pad_own_seat(dev: int, p: int) -> void:
 	if _max_players() < 2 or locked[p]: return
 	if p > 0:
 		if LocalInput.seat_pad[0] >= 0 or LocalInput.seat_kb[p] >= 0: return
-		joined[p] = false
 		LocalInput.release(p)
+		_seat_left(p)
 		if LocalInput.claim_pad(0, dev): _hello_pad(0)
 		return
 	var q := _free_seat()
@@ -2373,10 +2431,7 @@ func _on_joy_connection(dev: int, connected: bool) -> void:
 		if s == 0: LocalInput.release(0)
 		elif screen == SCR_SELECT:
 			LocalInput.release(s)
-			if joined[s]:
-				joined[s] = false
-				locked[s] = false
-				proceed_at = -1.0
+			if joined[s]: _seat_left(s)
 	if screen == SCR_SELECT: _refresh_select()
 
 func _process(delta: float) -> void:
@@ -2579,5 +2634,12 @@ func _open_records(back_to: Control) -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	# Esc, or B on a pad (ui_cancel), closes the overlay that is open (CONTROLS, ITEM SWITCH, RECORDS, MUTATORS)
 	if controls_layer != null and ((e is InputEventKey and e.pressed and e.physical_keycode == KEY_ESCAPE) or e.is_action_pressed("ui_cancel")):
+		# (its DONE button, if it has one: that saves the settings and refreshes the screen under it. Closing it any
+		# other way left new key bindings unsaved and the stage screen's MUTATORS / ITEMS labels out of date)
+		for b in controls_layer.find_children("*", "Button", true, false):
+			if String((b as Button).text).to_upper() == "DONE" and (b as Button).is_visible_in_tree():
+				(b as Button).pressed.emit()
+				get_viewport().set_input_as_handled()
+				return
 		_close_overlay(null)
 		get_viewport().set_input_as_handled()

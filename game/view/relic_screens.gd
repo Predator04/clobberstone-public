@@ -271,6 +271,7 @@ static func _pick(x: ExtrasMenu, nm: String) -> void:
 	workshop(x, nm if pick_a == "" or pick_b == "" else "")
 
 static func _do_mix(x: ExtrasMenu) -> void:
+	if pick_a == "" or pick_b == "": return
 	var res := Progress.mix(pick_a, pick_b)
 	last_msg = str(res["msg"])
 	last_ok = bool(res["ok"])

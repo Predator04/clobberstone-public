@@ -144,5 +144,13 @@
  "▶ PLAYBACK %.1f s  (pause menu: stop)": "▶ 回放 %.1f 秒  （暂停菜单：停止）",
  "You are driving the dummy (pause menu: back)": "你正在操控假人（暂停菜单：返回）",
  "Pause menu: drive the dummy, record, play, reset, hide this": "暂停菜单：操控假人、录制、回放、重置、隐藏此信息",
- "Keyboard shortcuts: F2 info, F4 record, F6 playback, F7 / F8 reset": "键盘快捷键：F2 信息，F4 录制，F6 回放，F7 / F8 重置"
+ "Keyboard shortcuts: F2 info, F4 record, F6 playback, F7 / F8 reset": "键盘快捷键：F2 信息，F4 录制，F6 回放，F7 / F8 重置",
+ "CHANGE FIGHTER": "更换斗士",
+ "D-pad / stick: choose      A: select      B: back": "十字键 / 摇杆：选择      A：确定      B：返回",
+ "TILT!  NEW GAME IN %d": "倾斜！  %d 秒后新一局",
+ "THE FURNACE IS BURSTING!  GET UP HIGH!   %d": "熔炉要爆了！  快到高处！   %d",
+ "GHOSTS ON": "幽灵：开",
+ "no stones": "无宝石",
+ "sidestep": "侧闪",
+ "Change how a round is won": "更改一回合的获胜方式"
 }

@@ -13,7 +13,8 @@ import os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GAME = os.path.join(ROOT, "game")
 DIRS = ["assets/items3d", "assets/props3d"]
-BIG = ("furnace", "wagon", "helm", "sunstatue", "telescope")   # landmarks: several metres tall on screen
+BIG = ("furnace", "wagon", "helm", "sunstatue", "telescope", "rail_loco", "rail_tender", "rail_boxcar", "scrap_crane", "scrap_crusher",
+       "galleon_cabin", "dock_mast", "dock_gondola", "foundry_pipe", "clock_lamp", "depot_signal")   # landmarks: several metres tall on screen
 
 
 def setting(text, key, value):

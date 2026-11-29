@@ -41,6 +41,15 @@ var down_roll := 0        # stick bits held while down: roll that way on getting
 var start_round := -1     # the round the perfect-start plan below was made for
 var start_at := 99        # ticks from GO to press Attack (99: not trying); early = a false start
 var ledge_wait := 0       # Foundry melt: ticks spent holding back at a platform's edge with nowhere to jump to
+var lever_rolled := -1    # Rail Runner: the low-bridge cycle we last decided about the signal lever in ...
+var lever_cyc := -1       # ... and the one we're on our way to throw it in (-1: not going). Hollowmoor Manor uses
+                          # the pair for its gargoyle lever: the second we last decided in, and the frame we give up at
+var net_ticks := 0        # Canopy Village: ticks spent standing on the net (the lower level) since we were last up
+var goal_y := 0           # the height of the goal _decide last picked (Canopy Village: don't step off a deck for a foe up there)
+var dodge_side := 0       # Frostpeak's snowball cannon: the way (+1 / -1 across its line) we started stepping out of it (0: not)
+const STICK8 := [D.IN_UP, D.IN_UP | D.IN_RIGHT, D.IN_RIGHT, D.IN_DOWN | D.IN_RIGHT, D.IN_DOWN, D.IN_DOWN | D.IN_LEFT, D.IN_LEFT, D.IN_UP | D.IN_LEFT]
+var zip_rolled := -1      # a zip line (any stage with one): the second we last decided whether to ride it in ...
+var zip_until := -1       # ... and the frame we give up on getting onto it at (-1: not going)
 ## Not getting any closer: sliding along a prop's edge toward a foe tucked in a corner behind it moves us, so the
 ## stuck check above never fires. Count the ticks spent chasing a foe without closing in; after CHASE_GIVE_UP,
 ## go round (the same jump / sideways / back-off moves as when stuck).
@@ -99,6 +108,8 @@ func _init(p_slot: int, seed: int = 0) -> void:
 func next_input(s: SimState) -> int:
 	var out := _next_input(s)
 	if s.countdown > 0 and s.training == 0 and Sim.from_go(s) <= Sim.START_LATE: out = _start_try(s, out)
+	if out & D.IN_JUMP and Stage.lowbridge_state(s) > 0: out = _duck_bridge(s, out)
+	if out & D.IN_JUMP and s.stage_phase == Stage.PH_SHIP and Stage.heel_state(s) > 0: out = _duck_boom(s, out)
 	last_out = out
 	return out
 
@@ -115,6 +126,9 @@ func _next_input(s: SimState) -> int:
 	var dirs := want & (D.IN_UP | D.IN_DOWN | D.IN_LEFT | D.IN_RIGHT)
 	if dirs != 0 and Stage.lava_on(s):
 		want = _hop_gap(s, me, want, dirs)
+		dirs = want & (D.IN_UP | D.IN_DOWN | D.IN_LEFT | D.IN_RIGHT)
+	if dirs != 0 and s.stage_phase == Stage.PH_CANOPY and not urgent:
+		want = _edge_guard(s, me, want, dirs)
 		dirs = want & (D.IN_UP | D.IN_DOWN | D.IN_LEFT | D.IN_RIGHT)
 	var walking: bool = s.round_over == 0 and me[D.F_GROUNDED] == 1 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN] and dirs != 0
 	var mx: int = me[D.F_X] - last_x
@@ -166,6 +180,682 @@ func _smooth(me: PackedInt32Array, want: int) -> int:
 	dir_t = 0
 	return want
 
+## Rail Runner: no jumping up into the low bridge's girder: from a second before it comes until it has gone past
+## (most of the time; a careless CPU forgets now and then).
+func _duck_bridge(s: SimState, out: int) -> int:
+	var me: PackedInt32Array = s.fighters[slot]
+	if me[D.F_ACTIVE] == 0 or me[D.F_Y] >= Stage.LOWB_Y: return out
+	var t := s.stage_timer % Stage.LOWB_EVERY
+	var coming := t >= Stage.LOWB_SWEEP_AT - 60 and Stage.girder_x_at(t) > me[D.F_X] - 1500
+	if coming and rng.randf() < 0.7 + 0.3 * level: return out & ~D.IN_JUMP
+	return out
+
+## Hollowmoor Manor (from _decide; -1: nothing to do here). Out of a chandelier's ring while it creaks and falls (out
+## from its middle, away from the hall's middle if right under it); off the trapdoors while they warn or stand open; and,
+## decided once a second, a CPU within 5 m of the gargoyle lever sometimes runs to it and swings while a foe stands on
+## the shut trapdoors (it gives up after 4 s).
+func _manor_moves(s: SimState, me: PackedInt32Array) -> int:
+	var hall: bool = me[D.F_Y] > Stage.HALL_Y - 300
+	var chs := Stage.chand_state(s)
+	if (chs == 1 or chs == 2) and hall and me[D.F_Y] < Stage.HALL_Y + Stage.CHAND_HIT_H:
+		var csp: Array = Stage.CHAND_SPOTS[Stage.chand_which(s)]
+		var hx: int = me[D.F_X] - csp[0]
+		var hz: int = me[D.F_Z] - csp[1]
+		var rr: int = Stage.CHAND_R + 700
+		if hx * hx + hz * hz < rr * rr and rng.randf() < 0.6 + 0.4 * level:
+			if absi(hx) + absi(hz) < 200:
+				hx = csp[0]; hz = csp[1]
+			var ln := maxi(FX.isqrt(hx * hx + hz * hz), 1)
+			var want_r: int = Stage.CHAND_R + 1800
+			return _toward_exact(me, csp[0] + hx * want_r / ln, csp[1] + hz * want_r / ln)
+	var ts := Stage.trap_state(s)
+	var tb: Array = Stage.TRAP_BOX
+	if ts != 0 and hall and me[D.F_GROUNDED] == 1 and me[D.F_X] > tb[0] - 400 and me[D.F_X] < tb[1] + 400 \
+			and me[D.F_Z] > tb[2] - 400 and me[D.F_Z] < tb[3] + 400 and rng.randf() < 0.5 + 0.45 * level:
+		# the nearest edge, and a step beyond it
+		var dl: int = me[D.F_X] - tb[0]
+		var dr: int = tb[1] - me[D.F_X]
+		var dn: int = me[D.F_Z] - tb[2]
+		var df: int = tb[3] - me[D.F_Z]
+		var m := mini(mini(dl, dr), mini(dn, df))
+		if m == dl: return _toward_exact(me, tb[0] - 1500, me[D.F_Z])
+		if m == dr: return _toward_exact(me, tb[1] + 1500, me[D.F_Z])
+		if m == dn: return _toward_exact(me, me[D.F_X], tb[2] - 1500)
+		return _toward_exact(me, me[D.F_X], tb[3] + 1500)
+	if ts == 0 and hall and me[D.F_GROUNDED] == 1 and Sim.obj_field(s, Stage.MANOR_LEVER, D.O_TIMER) == 0:
+		var lp: Array = Stage.layout(s)["objs"][Stage.MANOR_LEVER]["pos"]
+		var win: int = s.round_no * 100000 + s.stage_timer / 60
+		if lever_rolled != win:
+			lever_rolled = win
+			if s.frame >= lever_cyc and _d2(me, lp[0], lp[2]) < 5000 * 5000 and _foe_on_trap(s) and rng.randf() < 0.15 + 0.35 * level:
+				lever_cyc = s.frame + 240
+		if s.frame < lever_cyc:
+			var go := _toward_exact(me, lp[0], lp[2])
+			if _d2(me, lp[0], lp[2]) < 1100 * 1100 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+				return go | (D.IN_ATTACK if (last_out & D.IN_ATTACK) == 0 else 0)
+			return go
+	elif ts != 0:
+		lever_cyc = -1
+	return -1
+
+## Someone this CPU would like to see fall through the trapdoors: a foe standing on them (shut).
+func _foe_on_trap(s: SimState) -> bool:
+	for p in s.fighters.size():
+		if p == slot: continue
+		var o: PackedInt32Array = s.fighters[p]
+		if o[D.F_ACTIVE] == 0 or o[D.F_HP] <= 0 or o[D.F_GROUNDED] == 0 or Sim._ally(s, p, slot): continue
+		if o[D.F_Y] == Stage.HALL_Y and Stage.in_trap(o[D.F_X], o[D.F_Z]): return true
+	return false
+
+## Scrapjaw Yard (from _decide; -1: nothing to do here). In or near the crusher's mouth while it hisses: straight out
+## of it (then off to the side, off the conveyor); on the conveyor's far end as the next slam nears: off it sideways;
+## under the magnet while it crackles (or with it settling over us): out of its ring, away from its middle (not into
+## the mouth); and, decided once a second, a CPU within 6 m of the control booth with nobody at the crane sometimes
+## runs to it and hits it (it gives up after 4 s).
+func _scrap_moves(s: SimState, me: PackedInt32Array) -> int:
+	if me[D.F_GROUNDED] == 0 or me[D.F_Y] >= Stage.CRUSH_HIT_H: return -1
+	var r: int = FighterDB.hurt_r[me[D.F_CHAR]]
+	var cb: Array = Stage.CRUSH_BOX
+	var side := 1 if me[D.F_Z] >= 0 else -1
+	var cst := Stage.crush_state(s)
+	if (cst == 1 or cst == 2) and me[D.F_X] + r / 2 > cb[0] - 900 and absi(me[D.F_Z]) < cb[3] + 400 and rng.randf() < 0.6 + 0.4 * level:
+		if me[D.F_X] + r / 2 > cb[0] - 200: return _toward_exact(me, cb[0] - 4000, me[D.F_Z] / 2)   # in the mouth: straight out
+		return _toward_exact(me, cb[0] - 2400, side * 2800)                                           # in front of it: aside
+	var ct := s.stage_timer % Stage.CRUSH_EVERY
+	if s.hazards == 1 and Stage.on_belt(me[D.F_X], me[D.F_Z]) and me[D.F_X] > cb[0] - 2600 and ct > Stage.CRUSH_WARN_AT - 180 \
+			and ct < Stage.CRUSH_HIT_AT and rng.randf() < 0.4 + 0.5 * level:
+		return _toward_exact(me, me[D.F_X] - 700, side * 2400)
+	var mi := Stage.SCRAP_MAGNET
+	var mode := Sim.obj_state(s, mi)
+	var mxz: Array = Stage.crane_xz(s, mi)
+	var mdx: int = me[D.F_X] - int(mxz[0])
+	var mdz: int = me[D.F_Z] - int(mxz[1])
+	var md2 := mdx * mdx + mdz * mdz
+	var own := Sim.crane_owner(s, mi)
+	var after_me: bool = mode == Stage.CR_HUNT and Sim.obj_field(s, mi, D.O_OWNER) == slot and md2 < 1800 * 1800
+	if own != slot and (mode == Stage.CR_CHARGE or after_me):
+		var rr: int = Stage.MAG_R + r / 2 + 700
+		if md2 < rr * rr and rng.randf() < 0.55 + 0.45 * level:
+			if md2 < 200 * 200:   # right under it: out toward the yard's middle
+				mdx = -me[D.F_X] + 1; mdz = -me[D.F_Z]
+			var ln := maxi(FX.isqrt(mdx * mdx + mdz * mdz), 1)
+			var want: int = Stage.MAG_R + r + 1400
+			var tx: int = int(mxz[0]) + mdx * want / ln
+			var tz: int = int(mxz[1]) + mdz * want / ln
+			if Stage.in_crush(tx, tz, r): tx = cb[0] - 1500   # (not into the crusher)
+			return _toward_exact(me, tx, tz)
+	# the control booth: a foe in the yard and nobody at the crane: go and hit it now and then
+	var bi := Stage.SCRAP_BOOTH
+	var bp: Array = Stage.layout(s)["objs"][bi]["pos"]
+	if Sim.crane_operator(s, mi) < 0 and Sim.obj_field(s, bi, D.O_TIMER) == 0 and me[D.F_Y] < 600:
+		var win: int = s.round_no * 100000 + s.stage_timer / 60
+		if lever_rolled != win:
+			lever_rolled = win
+			if s.frame >= lever_cyc and _d2(me, bp[0], bp[2]) < 6000 * 6000 and _foe_within(s, me, 12000) and rng.randf() < 0.12 + 0.3 * level:
+				lever_cyc = s.frame + 240
+		if s.frame < lever_cyc:
+			var go := _toward_exact(me, bp[0], bp[2])
+			if _d2(me, bp[0], bp[2]) < 1500 * 1500 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+				return go | (D.IN_ATTACK if (last_out & D.IN_ATTACK) == 0 else 0)
+			return go
+	elif Sim.crane_operator(s, mi) >= 0:
+		lever_cyc = -1
+	return -1
+
+## Tidewater Aquarium (from _decide; -1: nothing to do here). In or by the clam's mouth as its snap nears: straight out
+## of its nearest side; on or by a geyser while it bubbles (or is about to): off it, away from its middle; and, decided
+## once a second, a CPU within 7 m of the free flood valve (the hall dry) with a foe about sometimes runs to it and hits
+## it (it gives up after 4 s).
+func _aqua_moves(s: SimState, me: PackedInt32Array) -> int:
+	var r: int = FighterDB.hurt_r[me[D.F_CHAR]]
+	var lay: Dictionary = Stage.layout(s)
+	var objs: Array = lay["objs"]
+	var ci := Stage.AQUA_CLAM
+	if me[D.F_Y] < Stage.CLAM_IN_H and Stage.in_clam(s, ci, me[D.F_X], me[D.F_Z], r + 900):
+		var cst := Stage.clam_state(s, ci)
+		if cst != Stage.CL_SHUT and cst != Stage.CL_SNAP and Stage.clam_left(s, ci) < 150 and rng.randf() < 0.6 + 0.4 * level:
+			var p: Array = lay["plats"][Stage.AQUA_CLAM_PLAT]
+			var out := r + 1400
+			var dl: int = me[D.F_X] - p[0]
+			var dr: int = p[1] - me[D.F_X]
+			var dn: int = me[D.F_Z] - p[2]
+			var df: int = p[3] - me[D.F_Z]
+			var m := mini(mini(dl, dr), mini(dn, df))
+			if m == dl: return _toward_exact(me, p[0] - out, me[D.F_Z])
+			if m == dr: return _toward_exact(me, p[1] + out, me[D.F_Z])
+			if m == dn: return _toward_exact(me, me[D.F_X], p[2] - out)
+			return _toward_exact(me, me[D.F_X], p[3] + out)
+	if me[D.F_Y] < 400:
+		for gi in Stage.AQUA_GEYSERS:
+			var e: Dictionary = objs[gi]
+			if Stage.geyser_state(s, e) == 0 and (s.hazards == 0 or Stage.geyser_left(s, e) > Stage.GEYSER_WARN + 30): continue
+			var box: Array = e["box"]
+			var mg := r / 2 + 400
+			if me[D.F_X] < box[0] - mg or me[D.F_X] > box[1] + mg or me[D.F_Z] < box[2] - mg or me[D.F_Z] > box[3] + mg: continue
+			if rng.randf() >= 0.55 + 0.45 * level: continue
+			var cx: int = (box[0] + box[1]) / 2
+			var cz: int = (box[2] + box[3]) / 2
+			var dx: int = me[D.F_X] - cx
+			var dz: int = me[D.F_Z] - cz
+			if dx == 0 and dz == 0: dx = -1
+			var ln := maxi(FX.isqrt(dx * dx + dz * dz), 1)
+			var want: int = (box[1] - box[0]) / 2 + r + 1300
+			return _toward_exact(me, cx + dx * want / ln, cz + dz * want / ln)
+	# the flood valve: free, the hall dry, a foe about: go and turn it now and then
+	var vi := Stage.AQUA_VALVE
+	var vp: Array = objs[vi]["pos"]
+	if Sim.obj_field(s, vi, D.O_TIMER) == 0 and Stage.water_state(s) == 0 and me[D.F_Y] < 600:
+		var win: int = s.round_no * 100000 + s.stage_timer / 60
+		if lever_rolled != win:
+			lever_rolled = win
+			if s.frame >= lever_cyc and _d2(me, vp[0], vp[2]) < 7000 * 7000 and _foe_within(s, me, 12000) and rng.randf() < 0.12 + 0.3 * level:
+				lever_cyc = s.frame + 240
+		if s.frame < lever_cyc:
+			var go := _toward_exact(me, vp[0], vp[2])
+			if _d2(me, vp[0], vp[2]) < 1300 * 1300 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+				return go | (D.IN_ATTACK if (last_out & D.IN_ATTACK) == 0 else 0)
+			return go
+	else:
+		lever_cyc = -1
+	return -1
+
+## Stormbreak Galleon: no jumping up into the boom's sweep over the stern (from the creak until it has swung across;
+## most of the time).
+func _duck_boom(s: SimState, out: int) -> int:
+	var me: PackedInt32Array = s.fighters[slot]
+	if me[D.F_ACTIVE] == 0 or me[D.F_Z] > int(Stage.BOOM_PIVOT[1]) + 600: return out
+	if Stage.heel_t(s) > Stage.BOOM_FROM + Stage.BOOM_SWEEP: return out
+	if rng.randf() < 0.7 + 0.3 * level: return out & ~D.IN_JUMP
+	return out
+
+## Stormbreak Galleon and Castaway Island (from _decide; -1: nothing to do here). The helm thrown (the wheel creaking,
+## the boom about to swing across the stern): off the cabin roof's front edge down to the deck. Decided once a second, a
+## CPU within 6 m of the free helm with a foe up in the boom's reach sometimes climbs onto the quarterdeck and throws it;
+## on the island, a CPU within 7 m of the X (not spent) sometimes runs to it and digs (both give up after 4 s).
+func _galleon_moves(s: SimState, me: PackedInt32Array) -> int:
+	if s.stage_phase == Stage.PH_ISLAND:
+		if not Stage.dig_ready(s) or me[D.F_Y] >= 600 or me[D.F_GROUNDED] == 0:
+			return -1
+		var xp: Array = Stage.layout(s)["objs"][Stage.ISLAND_DIG]["pos"]
+		var win: int = s.round_no * 100000 + s.stage_timer / 60 + 50000
+		if lever_rolled != win:
+			lever_rolled = win
+			if s.frame >= lever_cyc and _d2(me, xp[0], xp[2]) < 7000 * 7000 and rng.randf() < 0.15 + 0.35 * level:
+				lever_cyc = s.frame + 240
+		if s.frame < lever_cyc:
+			var go := _toward_exact(me, xp[0], xp[2])
+			if _d2(me, xp[0], xp[2]) < 1000 * 1000 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+				return go | (D.IN_ATTACK if (last_out & D.IN_ATTACK) == 0 else 0)
+			return go
+		return -1
+	var hs := Stage.heel_state(s)
+	if hs != 0 and Stage.heel_t(s) <= Stage.BOOM_FROM + Stage.BOOM_SWEEP and me[D.F_GROUNDED] == 1 \
+			and me[D.F_Y] >= Stage.BOOM_Y - 200 and rng.randf() < 0.6 + 0.4 * level:
+		return _toward_exact(me, me[D.F_X], -4200)   # (off the cabin roof's front edge, down onto the main deck)
+	if s.stage_phase != Stage.PH_SHIP: return -1
+	var hp: Array = Stage.layout(s)["objs"][Stage.SHIP_HELM]["pos"]
+	if hs == 0 and Sim.obj_field(s, Stage.SHIP_HELM, D.O_TIMER) == 0 and me[D.F_GROUNDED] == 1:
+		var win: int = s.round_no * 100000 + s.stage_timer / 60
+		if lever_rolled != win:
+			lever_rolled = win
+			if s.frame >= lever_cyc and _d2(me, hp[0], hp[2]) < 6000 * 6000 and _foe_aft(s) and rng.randf() < 0.12 + 0.3 * level:
+				lever_cyc = s.frame + 240
+		if s.frame < lever_cyc:
+			var go := _toward_exact(me, hp[0], hp[2])
+			if me[D.F_Y] < int(hp[1]) - 300:
+				# still on the main deck: jump at the quarterdeck's side as we come to it (the ledge grab pulls us up)
+				if me[D.F_Z] < -4000 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+					return go | (D.IN_JUMP if (last_out & D.IN_JUMP) == 0 else 0)
+				return go
+			if _d2(me, hp[0], hp[2]) < 1100 * 1100 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+				return go | (D.IN_ATTACK if (last_out & D.IN_ATTACK) == 0 else 0)
+			return go
+	elif hs != 0:
+		lever_cyc = -1
+	return -1
+
+## A foe up where the galleon's boom would sweep them (the cabin roof, or the quarterdeck: they'd only have to jump).
+func _foe_aft(s: SimState) -> bool:
+	for p in s.fighters.size():
+		if p == slot or Sim._ally(s, p, slot): continue
+		var o: PackedInt32Array = s.fighters[p]
+		if o[D.F_ACTIVE] == 0 or o[D.F_HP] <= 0 or o[D.F_STATE] == D.S_KO: continue
+		if o[D.F_Y] >= 1500 and o[D.F_Z] < int(Stage.BOOM_PIVOT[1]) - 1500: return true
+	return false
+
+## Skyhook Dock (from _decide; -1: nothing to do here). The cargo net dropping (its path showing on the deck) or
+## swinging: out of its path (in toward the winch or out past it, whichever is nearer), or jump it as it comes. Decided
+## once a second, a CPU within 7 m of the free winch with a foe standing in the net's path sometimes runs to it and hits
+## it (gives up after 4 s). Whoever swung it is never hit: they needn't move.
+func _dock_moves(s: SimState, me: PackedInt32Array) -> int:
+	var ws := Stage.winch_state(s)
+	var own := Sim.obj_field(s, Stage.DOCK_WINCH, D.O_OWNER)
+	var r: int = FighterDB.hurt_r[me[D.F_CHAR]]
+	var wx: int = Stage.WINCH_AT[0]
+	var wz: int = Stage.WINCH_AT[1]
+	if (ws == 1 or ws == 2) and own != slot and not Sim._ally(s, own, slot) and me[D.F_GROUNDED] == 1 and me[D.F_Y] < Stage.NET_H \
+			and Stage.in_net_path(me[D.F_X], me[D.F_Z], r + 1000):
+		var dx: int = me[D.F_X] - wx
+		var dz: int = me[D.F_Z] - wz
+		var d := maxi(FX.isqrt(dx * dx + dz * dz), 1)
+		if ws == 2 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN, D.S_LAND]:
+			var ahead := (FX.atan2_q(dx, dz) - Stage.net_angle(s)) * Stage.winch_dir(s)
+			if ahead > 150 and ahead < 560 and rng.randf() < 0.3 + 0.6 * level:
+				return D.IN_JUMP if (last_out & D.IN_JUMP) == 0 else 0   # (it's about to reach us: over it)
+		if rng.randf() < 0.6 + 0.4 * level:
+			var want := Stage.NET_R + Stage.NET_HW + r + 900
+			if d < Stage.NET_R: want = Stage.NET_R - Stage.NET_HW - r - 900
+			var tx := wx + dx * want / d
+			var tz := wz + dz * want / d
+			var lim := Stage.half(s) - 600
+			if absi(tx) > lim or absi(tz) > lim:   # (out past it would be off the dock: in toward the winch)
+				want = Stage.NET_R - Stage.NET_HW - r - 900
+				tx = wx + dx * want / d
+				tz = wz + dz * want / d
+			return _toward_exact(me, tx, tz)
+	if ws == 0 and Sim.obj_field(s, Stage.DOCK_WINCH, D.O_TIMER) == 0 and me[D.F_GROUNDED] == 1 and me[D.F_Y] < 600:
+		var wp: Array = Stage.layout(s)["objs"][Stage.DOCK_WINCH]["pos"]
+		var win: int = s.round_no * 100000 + s.stage_timer / 60
+		if lever_rolled != win:
+			lever_rolled = win
+			if s.frame >= lever_cyc and _d2(me, wp[0], wp[2]) < 7000 * 7000 and _foe_in_net_path(s) and rng.randf() < 0.12 + 0.3 * level:
+				lever_cyc = s.frame + 240
+		if s.frame < lever_cyc:
+			var go := _toward_exact(me, wp[0], wp[2])
+			if _d2(me, wp[0], wp[2]) < 1600 * 1600 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+				return go | (D.IN_ATTACK if (last_out & D.IN_ATTACK) == 0 else 0)
+			return go
+	elif ws != 0:
+		lever_cyc = -1
+	return -1
+
+## The next three old stages' toys (2026-11-28; from _decide; -1: nothing to do here). Gearworks Foundry: out of the
+## ladle's channel while it tips and pours (to its nearer side); Clocktower Square: jump the bell's shockwave as it comes
+## (or, out at the edge of its reach, run clear), off high ground near it by jumping as it rings; Rivetworks Depot: off
+## the cart's track while it hoots and rolls (if it's coming our way). Whoever set it off is never hit: they needn't move.
+## Decided once a second, a CPU within 7 m of the free lever / bell / cart with a foe where it would catch them
+## sometimes goes and sets it off (gives up after 4 s).
+func _upg2_moves(s: SimState, me: PackedInt32Array) -> int:
+	var r: int = FighterDB.hurt_r[me[D.F_CHAR]]
+	var low: bool = me[D.F_GROUNDED] == 1
+	var free_state: bool = me[D.F_STATE] in [D.S_IDLE, D.S_RUN, D.S_LAND]
+	if s.stage_phase == Stage.PH_FOUNDRY:
+		var ls := Stage.ladle_state(s)
+		var lown := Sim.obj_field(s, Stage.FOUNDRY_LADLE, D.O_OWNER)
+		if (ls == 1 or ls == 2) and lown != slot and not Sim._ally(s, lown, slot) and low and me[D.F_Y] < Stage.LADLE_H \
+				and Stage.in_ladle_strip(me[D.F_X], me[D.F_Z], r + 700):
+			if rng.randf() < 0.6 + 0.4 * level:
+				var zm: int = (Stage.LADLE_STRIP[2] + Stage.LADLE_STRIP[3]) / 2
+				var tz: int = Stage.LADLE_STRIP[3] + r + 900 if me[D.F_Z] >= zm else Stage.LADLE_STRIP[2] - r - 900
+				return _toward_exact(me, me[D.F_X], tz)
+		var lp: Array = Stage.layout(s)["objs"][Stage.FOUNDRY_LADLE]["pos"]
+		var ready := ls == 0 and Sim.obj_field(s, Stage.FOUNDRY_LADLE, D.O_TIMER) == 0 and not Stage.ladle_locked(s)
+		return _use_toy(s, me, ready, lp[0], lp[2], 1100, _foe_where(s, 0))
+	if s.stage_phase == Stage.PH_CLOCK or s.stage_phase == Stage.PH_MIDNIGHT:
+		var bs := Stage.bell_state(s)
+		var bown := Sim.obj_field(s, Stage.CLOCK_BELL, D.O_OWNER)
+		if (bs == 1 or bs == 2) and bown != slot and not Sim._ally(s, bown, slot) and low:
+			var dx: int = me[D.F_X] - int(Stage.BELL_AT[0])
+			var dz: int = me[D.F_Z] - int(Stage.BELL_AT[1])
+			var d := FX.isqrt(dx * dx + dz * dz)
+			var ago := Stage.bell_ago(s)
+			if me[D.F_Y] >= Stage.BELL_LOW:
+				# up on something near it: in the air as it rings
+				if d <= Stage.BELL_SHAKE_R + r + 300 and bs == 1 and ago >= Stage.BELL_WIND - 7 and free_state and rng.randf() < 0.5 + 0.5 * level:
+					return D.IN_JUMP if (last_out & D.IN_JUMP) == 0 else 0
+			elif d <= Stage.BELL_R + r + 600:
+				var reach := maxi(d - r, 0) * Stage.BELL_WAVE / Stage.BELL_R   # (the ring's tick that reaches us)
+				var left := Stage.BELL_WIND + reach - ago
+				if left <= 7 and left >= -2 and free_state:
+					if rng.randf() < 0.45 + 0.55 * level: return D.IN_JUMP if (last_out & D.IN_JUMP) == 0 else 0
+				elif left > 7 and d > Stage.BELL_R - 1800 and rng.randf() < 0.6 + 0.4 * level:
+					var want := Stage.BELL_R + r + 900
+					var dd := maxi(d, 1)
+					return _toward_exact(me, int(Stage.BELL_AT[0]) + dx * want / dd, int(Stage.BELL_AT[1]) + dz * want / dd)
+				elif left > 7:
+					return 0   # (close in: stand ready to jump it)
+		var bp: Array = Stage.layout(s)["objs"][Stage.CLOCK_BELL]["pos"]
+		var bready := bs == 0 and Sim.obj_field(s, Stage.CLOCK_BELL, D.O_TIMER) == 0 and not Stage.bell_locked(s)
+		return _use_toy(s, me, bready, bp[0], bp[2], 1900, _foe_where(s, 1))
+	if s.stage_phase == Stage.PH_DEPOT:
+		var cs := Stage.cart_state(s)
+		var cown := Sim.obj_field(s, Stage.DEPOT_CART, D.O_OWNER)
+		if (cs == 1 or cs == 2) and cown != slot and not Sim._ally(s, cown, slot) and low and me[D.F_Y] < Stage.CART_TOP \
+				and Stage.on_track(me[D.F_X], me[D.F_Z], r + 900):
+			var ahead := (me[D.F_X] - Stage.cart_x(s)) * Stage.cart_dir(s)
+			if ahead > -(Stage.CART_HL + r + 300) and rng.randf() < 0.6 + 0.4 * level:
+				var tz: int = Stage.TRACK[3] + r + 900 if me[D.F_Z] >= Stage.CART_Z else Stage.TRACK[2] - r - 900
+				return _toward_exact(me, me[D.F_X], tz)
+		var cx := Stage.cart_x(s)
+		var cready := cs == 0 and Sim.obj_field(s, Stage.DEPOT_CART, D.O_TIMER) == 0
+		return _use_toy(s, me, cready, cx, Stage.CART_Z, 2000, _foe_where(s, 2))
+	return -1
+
+## (_upg2_moves) Decided once a second: within 7 m of a ready toy at (x, z) with a foe where it would catch them, now and
+## then run to it and hit it once within `reach` of its middle (gives up after 4 s).
+func _use_toy(s: SimState, me: PackedInt32Array, ready: bool, x: int, z: int, reach: int, foe: bool) -> int:
+	if ready and me[D.F_GROUNDED] == 1:
+		var win: int = s.round_no * 100000 + s.stage_timer / 60 + s.stage_phase * 1000
+		if lever_rolled != win:
+			lever_rolled = win
+			if s.frame >= lever_cyc and _d2(me, x, z) < 7000 * 7000 and foe and rng.randf() < 0.12 + 0.3 * level:
+				lever_cyc = s.frame + 240
+		if s.frame < lever_cyc:
+			var go := _toward_exact(me, x, z)
+			if _d2(me, x, z) < reach * reach and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+				return go | (D.IN_ATTACK if (last_out & D.IN_ATTACK) == 0 else 0)
+			return go
+	elif not ready:
+		lever_cyc = -1
+	return -1
+
+## A foe where a toy would catch them: 0 low in the ladle's channel, 1 low within the bell's reach (or up on something
+## near it), 2 low on the cart's track ahead of it.
+func _foe_where(s: SimState, what: int) -> bool:
+	for p in s.fighters.size():
+		if p == slot or Sim._ally(s, p, slot): continue
+		var o: PackedInt32Array = s.fighters[p]
+		if o[D.F_ACTIVE] == 0 or o[D.F_HP] <= 0 or o[D.F_STATE] == D.S_KO: continue
+		var orr: int = FighterDB.hurt_r[o[D.F_CHAR]]
+		match what:
+			0:
+				if o[D.F_Y] < Stage.LADLE_H and Stage.in_ladle_strip(o[D.F_X], o[D.F_Z], orr): return true
+			1:
+				var dx: int = o[D.F_X] - int(Stage.BELL_AT[0])
+				var dz: int = o[D.F_Z] - int(Stage.BELL_AT[1])
+				if dx * dx + dz * dz < (Stage.BELL_R - 500) * (Stage.BELL_R - 500): return true
+			2:
+				if o[D.F_Y] < Stage.CART_TOP and Stage.on_track(o[D.F_X], o[D.F_Z], orr) and (o[D.F_X] - Stage.cart_x(s)) * (1 if Stage.cart_x(s) < 0 else -1) > Stage.CART_HL: return true
+	return false
+
+## The last three old stages' toys (2026-11-28; from _decide; -1: nothing to do here). Sunscorch Ruins: out of the
+## idol's lane while its ball rises and rolls, if it hasn't passed us yet (to the nearer side; west beside the altar,
+## where the gap is too narrow); Frostpeak Observatory: from late in the cannon's aim through its volley, out of its line
+## sideways (the barrel tracks faster than anyone runs, so this starts as the aim is about to lock: on the ice a body
+## needs the run-up). Whoever set it off is never hit: they needn't move. Decided once a second, a CPU within 7 m of the
+## ready idol / cannon with a foe it would catch sometimes goes and sets it off (_use_toy).
+func _upg3_moves(s: SimState, me: PackedInt32Array) -> int:
+	var r: int = FighterDB.hurt_r[me[D.F_CHAR]]
+	var low: bool = me[D.F_GROUNDED] == 1
+	if s.stage_phase == Stage.PH_RUINS:
+		var rs := Stage.roll_state(s)
+		var rown := Sim.obj_field(s, Stage.RUINS_IDOL, D.O_OWNER)
+		if (rs == 1 or rs == 2) and rown != slot and not Sim._ally(s, rown, slot) and low and me[D.F_Y] < Stage.ROLL_H \
+				and Stage.in_roll_lane(me[D.F_X], me[D.F_Z], r + 500) and me[D.F_Z] <= Stage.roll_z(s) + Stage.ROLL_R + r:
+			if rng.randf() < 0.6 + 0.4 * level:
+				var east := me[D.F_X] >= Stage.ROLL_X and absi(me[D.F_Z]) > 1500 + r + 300   # (beside the altar: no room east)
+				var tx: int = Stage.ROLL_X + Stage.ROLL_R + r + 1200 if east else Stage.ROLL_X - Stage.ROLL_R - r - 1200
+				return _toward_exact(me, tx, me[D.F_Z])
+		var ip: Array = Stage.layout(s)["objs"][Stage.RUINS_IDOL]["pos"]
+		var iready := rs == 0 and Sim.obj_field(s, Stage.RUINS_IDOL, D.O_TIMER) == 0 and not Stage.idol_locked(s)
+		return _use_toy(s, me, iready, ip[0], ip[2], 1350, _foe_where3(s, 0))
+	if s.stage_phase == Stage.PH_FROST or s.stage_phase == Stage.PH_BLIZZARD:
+		var cs := Stage.cannon_state(s)
+		var cown := Sim.obj_field(s, Stage.FROST_CANNON, D.O_OWNER)
+		if cs != 0 and cown != slot and not Sim._ally(s, cown, slot) and me[D.F_Y] < Stage.SNOW_Y + Stage.SNOW_R \
+				and Stage.cannon_ago(s) >= Stage.CANNON_TRACK - 24 and Stage.in_cannon_line(s, me[D.F_X], me[D.F_Z], r + 600):
+			if rng.randf() < 0.6 + 0.4 * level:
+				var yaw := Stage.cannon_yaw(s)
+				var rx: int = me[D.F_X] - int(Stage.CANNON_AT[0])
+				var rz: int = me[D.F_Z] - int(Stage.CANNON_AT[1])
+				var side := 1 if (rx * FX.cos_q(yaw) - rz * FX.sin_q(yaw)) >= 0 else -1
+				if dodge_side != 0 and Stage.cannon_ago(s) > 0: side = dodge_side   # (keep going the way we started)
+				dodge_side = side
+				return _toward_exact(me, me[D.F_X] + side * 3000 * FX.cos_q(yaw) / 4096, me[D.F_Z] - side * 3000 * FX.sin_q(yaw) / 4096)
+		if cs == 0: dodge_side = 0
+		var cready := cs == 0 and Sim.obj_field(s, Stage.FROST_CANNON, D.O_TIMER) == 0 and not Stage.cannon_locked(s)
+		return _use_toy(s, me, cready, Stage.CANNON_AT[0], Stage.CANNON_AT[1], 1500, _foe_where3(s, 1))
+	return -1
+
+## A foe a toy would catch: 0 low in the idol's lane (south of the ball's top), 1 low on the ice within the snowballs'
+## reach of the cannon.
+func _foe_where3(s: SimState, what: int) -> bool:
+	for p in s.fighters.size():
+		if p == slot or Sim._ally(s, p, slot): continue
+		var o: PackedInt32Array = s.fighters[p]
+		if o[D.F_ACTIVE] == 0 or o[D.F_HP] <= 0 or o[D.F_STATE] == D.S_KO: continue
+		var orr: int = FighterDB.hurt_r[o[D.F_CHAR]]
+		match what:
+			0:
+				if o[D.F_Y] < Stage.ROLL_H and Stage.in_roll_lane(o[D.F_X], o[D.F_Z], orr) and o[D.F_Z] < Stage.ROLL_TOP - 1500: return true
+			1:
+				var dx: int = o[D.F_X] - int(Stage.CANNON_AT[0])
+				var dz: int = o[D.F_Z] - int(Stage.CANNON_AT[1])
+				var reach: int = Stage.SNOW_MUZZLE + Stage.SNOW_SPEED * Stage.SNOW_FLIGHT - 2000
+				if o[D.F_Y] < Stage.SNOW_Y and dx * dx + dz * dz < reach * reach and dx * dx + dz * dz > 2500 * 2500: return true
+	return false
+
+## Clawtrap Arcade (2026-11-28): within reach of a pinball bumper, step sideways (along x) clear of it; -1 if none is near.
+func _bumper_moves(me: PackedInt32Array) -> int:
+	var r: int = FighterDB.hurt_r[me[D.F_CHAR]]
+	for bp in Stage.BUMPERS:
+		var dx: int = me[D.F_X] - int(bp[0])
+		var dz: int = me[D.F_Z] - int(bp[1])
+		var near: int = Stage.BUMPER_R + r + 1100
+		if dx * dx + dz * dz < near * near:
+			return _toward_exact(me, int(bp[0]) + (Stage.BUMPER_R + r + 1300) * (1 if dx >= 0 else -1), me[D.F_Z])
+	return -1
+
+## (the claw dodge) Where along x to head for a spot at depth tz: as we are, unless that's a bumper's: then beside it.
+func _past_bumpers(me: PackedInt32Array, tz: int) -> int:
+	var r: int = FighterDB.hurt_r[me[D.F_CHAR]]
+	for bp in Stage.BUMPERS:
+		var dx: int = me[D.F_X] - int(bp[0])
+		if absi(tz - int(bp[1])) < Stage.BUMPER_R + r + 400 and absi(dx) < Stage.BUMPER_R + r + 400:
+			return int(bp[0]) + (Stage.BUMPER_R + r + 1000) * (1 if dx >= 0 else -1)
+	return me[D.F_X]
+
+## A foe standing low in the cargo net's path (worth swinging it at).
+func _foe_in_net_path(s: SimState) -> bool:
+	for p in s.fighters.size():
+		if p == slot or Sim._ally(s, p, slot): continue
+		var o: PackedInt32Array = s.fighters[p]
+		if o[D.F_ACTIVE] == 0 or o[D.F_HP] <= 0 or o[D.F_STATE] == D.S_KO or o[D.F_Y] >= Stage.NET_H: continue
+		if Stage.in_net_path(o[D.F_X], o[D.F_Z], FighterDB.hurt_r[o[D.F_CHAR]]): return true
+	return false
+
+## Canopy Village (from _decide; -1: nothing to do here). Out of the coconut zone while the branch shakes (to the
+## nearest spot outside it with deck underfoot, not into a hut); down on the net with the foe we're after up in the
+## canopy (or after 4 s down there anyway), back up: a mushroom (from where a jump lands on its cap) or a deck's side
+## (jump at it: the ledge grab pulls us up), whichever is nearer. (_canopy_route, after the zip line: over the bridges.)
+func _canopy_moves(s: SimState, me: PackedInt32Array, ty: int) -> int:
+	var r: int = FighterDB.hurt_r[me[D.F_CHAR]]
+	var cs := Stage.coco_state(s)
+	if cs == 1 or cs == 2:
+		var sp: Array = Stage.coco_spot(s)
+		if me[D.F_Y] >= int(sp[2]) - 300 and Stage.in_coco(s, me[D.F_X], me[D.F_Z], r + 1200) and rng.randf() < 0.6 + 0.4 * level:
+			var best := -1
+			var bx := 0
+			var bz := 0
+			for k in 16:
+				var ang := k * 256
+				var px: int = int(sp[0]) + ((Stage.COCO_R + 1200) * FX.sin_q(ang) >> 12)
+				var pz: int = int(sp[1]) + ((Stage.COCO_R + 1200) * FX.cos_q(ang) >> 12)
+				if Stage.surface_below(s, px, pz, me[D.F_Y] + 200) < int(sp[2]) - 100: continue   # (off the deck's edge)
+				if Stage.solid_at(s, px, me[D.F_Y] + 100, pz, r) >= 0: continue                   # (into a hut or a mushroom)
+				var d := _d2(me, px, pz)
+				if best < 0 or d < best:
+					best = d; bx = px; bz = pz
+			if best >= 0: return _toward_exact(me, bx, bz)
+	if me[D.F_GROUNDED] == 1 and me[D.F_Y] < Stage.NET_Y:
+		net_ticks += 1
+		if ty >= Stage.CANOPY_UP_Y - 300 or net_ticks > 240: return _off_the_net(s, me, r)
+	elif me[D.F_GROUNDED] == 1:
+		net_ticks = 0
+	return -1
+
+## Back up off the net: to the nearest of the mushrooms' take-off spots (where a standing jump at it comes down on its
+## cap: no fighter can steer in the air) and the decks' sides (jump at one: the ledge grab pulls us up; not the far
+## deck's, too high), and jump there.
+func _off_the_net(s: SimState, me: PackedInt32Array, r: int) -> int:
+	var def: Dictionary = FighterDB.defs[me[D.F_CHAR]]
+	var lay: Dictionary = Stage.layout(s)
+	var best := 1 << 60
+	var gx := 0
+	var gz := 0
+	var mush := false
+	var cx := 0
+	var cz := 0
+	var jump_bits := 0
+	# a standing jump's reach: its speed (jump_hspeed; _jump_takeoff) for as long as it takes to come down on a cap;
+	# the stick has eight ways, so the take-off spots lie out from the cap along those
+	var vj: int = def["jump_vel"]
+	var g: int = def["gravity"]
+	var drop := vj * vj - 2 * g * Stage.MUSH_Y
+	var reach: int = int(def.get("jump_hspeed", def["run_speed"])) * (vj + FX.isqrt(maxi(drop, 0))) / maxi(g, 1)
+	for i in Stage.CANOPY_MUSH:
+		var bx: Array = lay["objs"][i]["box"]
+		var mx: int = (bx[0] + bx[1]) / 2
+		var mz: int = (bx[2] + bx[3]) / 2
+		for bits in STICK8:
+			var ang := Sim._stick_angle(bits)
+			var px: int = mx - (reach * FX.sin_q(ang) >> 12)
+			var pz: int = mz - (reach * FX.cos_q(ang) >> 12)
+			if absi(px) > Stage.half(s) - r or absi(pz) > Stage.half(s) - r: continue
+			if Stage.solid_at(s, px, 100, pz, r + 100) >= 0: continue
+			var clear := true
+			for k in [1, 2, 3]:   # nothing up there under the arc to come down on instead (a deck's corner, a bridge)
+				if Stage.surface_below(s, px + (mx - px) * k / 4, pz + (mz - pz) * k / 4, 9999) >= Stage.MUSH_Y + 200: clear = false
+			if not clear: continue
+			var d := _d2(me, px, pz) - 600 * 600   # (a mushroom is the better ride: a little preferred)
+			if d < best:
+				best = d; gx = px; gz = pz; mush = true; cx = mx; cz = mz; jump_bits = bits
+	for k in [0, 1, 2]:   # decks N, L, R (F is too high to pull up onto from the net)
+		var p: Array = lay["plats"][Stage.CANOPY_DECKS[k]]
+		var px: int = clampi(me[D.F_X], p[0], p[1])
+		var pz: int = clampi(me[D.F_Z], p[2], p[3])
+		var d := _d2(me, px, pz)
+		if d < best:
+			best = d; gx = px; gz = pz; mush = false; cx = px; cz = pz
+	var idle: bool = me[D.F_STATE] in [D.S_IDLE, D.S_RUN]
+	var fresh := (last_out & D.IN_JUMP) == 0
+	if mush:
+		if _d2(me, gx, gz) < 260 * 260 or (me[D.F_STATE] == D.S_JUMPSQUAT):
+			if me[D.F_STATE] != D.S_JUMPSQUAT and absi(me[D.F_VX]) + absi(me[D.F_VZ]) > 20: return 0   # (stop: a standing jump's reach)
+			return jump_bits | (D.IN_JUMP if idle and fresh else 0)
+		return _toward_exact(me, gx, gz)
+	var go := _toward_exact(me, cx, cz)
+	if _d2(me, cx, cz) < (r + 160) * (r + 160) and idle and fresh: return go | D.IN_JUMP
+	return go
+
+## Up in the canopy with the foe on another deck: over a whole bridge (to the far deck's from its end: hop up). On a
+## bridge, along it to the end nearer the foe. -1: no bridge to take (or nothing to do: same deck).
+func _canopy_route(s: SimState, me: PackedInt32Array, tx: int, tz: int) -> int:
+	var lay: Dictionary = Stage.layout(s)
+	var mine := Stage.canopy_deck_at(me[D.F_X], me[D.F_Z])
+	var theirs := Stage.canopy_deck_at(tx, tz)
+	if theirs < 0 or mine == theirs: return -1   # (a foe on a bridge, or on our deck: straight at them)
+	var best := 1 << 60
+	var go := -1
+	for i in Stage.CANOPY_BRIDGES:
+		if Sim.obj_state(s, i) != 0: continue
+		var p: Array = lay["plats"][lay["objs"][i]["plat"]]
+		var along_z: bool = p[3] - p[2] > p[1] - p[0]
+		var c0 := [(p[0] + p[1]) / 2, p[2] - 700] if along_z else [p[0] - 700, (p[2] + p[3]) / 2]   # a step onto the deck at each end
+		var c1 := [(p[0] + p[1]) / 2, p[3] + 700] if along_z else [p[1] + 700, (p[2] + p[3]) / 2]
+		var d0 := Stage.canopy_deck_at(c0[0], c0[1])
+		var d1 := Stage.canopy_deck_at(c1[0], c1[1])
+		var on_it: bool = me[D.F_X] >= p[0] - 200 and me[D.F_X] <= p[1] + 200 and me[D.F_Z] >= p[2] - 200 and me[D.F_Z] <= p[3] + 200 \
+				and absi(me[D.F_Y] - int(p[4])) < 100 and mine < 0
+		if on_it:
+			# along it to the end nearer the foe; up the far deck's side from its end
+			var t0: int = (int(c0[0]) - tx) * (int(c0[0]) - tx) + (int(c0[1]) - tz) * (int(c0[1]) - tz)
+			var t1: int = (int(c1[0]) - tx) * (int(c1[0]) - tx) + (int(c1[1]) - tz) * (int(c1[1]) - tz)
+			var far: Array = c0 if t0 < t1 else c1
+			var mid := [(p[0] + p[1]) / 2, (p[2] + p[3]) / 2]
+			var gx: int = mid[0] if along_z else far[0]
+			var gz: int = far[1] if along_z else mid[1]
+			var walk := _toward_exact(me, gx, gz)
+			var dk := Stage.canopy_deck_at(far[0], far[1])
+			var up: bool = dk >= 0 and int(lay["plats"][Stage.CANOPY_DECKS[dk]][4]) > me[D.F_Y] + 300
+			if up and _d2(me, far[0], far[1]) < 1500 * 1500 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN] and (last_out & D.IN_JUMP) == 0:
+				return walk | D.IN_JUMP
+			return walk
+		if mine < 0 or theirs < 0 or mine == theirs: continue
+		var near: Array
+		var other: Array
+		var od: int
+		if d0 == mine:
+			near = c0; other = c1; od = d1
+		elif d1 == mine:
+			near = c1; other = c0; od = d0
+		else:
+			continue
+		var cost := FX.isqrt(_d2(me, near[0], near[1])) + FX.isqrt((other[0] - tx) * (other[0] - tx) + (other[1] - tz) * (other[1] - tz))
+		if od != theirs: cost += 4000   # (to the deck between: the long way round)
+		if cost < best:
+			best = cost
+			# to the step at our end, then across
+			if _d2(me, near[0], near[1]) > 600 * 600: go = _toward_exact(me, near[0], near[1])
+			else: go = _toward_exact(me, other[0], other[1])
+	return go
+
+## Riding a zip line: a foe just ahead and below gets a flying kick (Attack); over a deck near a foe we let go (Down);
+## otherwise ride it to the end (it drops us off there).
+func _zip_ride(s: SimState, me: PackedInt32Array) -> int:
+	if me[D.F_SFRAME] < Sim.ZIP_HOLD_MIN + 2: return 0
+	var below := Stage.surface_below(s, me[D.F_X], me[D.F_Z], me[D.F_Y])
+	for q in s.fighters.size():
+		if q == slot or Sim._ally(s, slot, q): continue
+		var o: PackedInt32Array = s.fighters[q]
+		if o[D.F_ACTIVE] == 0 or o[D.F_STATE] == D.S_KO or o[D.F_HP] <= 0 or o[D.F_GHOST] > 0: continue
+		var d2 := _d2(me, o[D.F_X], o[D.F_Z])
+		var dy: int = me[D.F_Y] - o[D.F_Y]
+		if d2 < 1600 * 1600 and dy > 300 and dy < 2800 and (last_out & D.IN_ATTACK) == 0 and rng.randf() < 0.1 + 0.15 * level:
+			return D.IN_ATTACK
+		if d2 < 3200 * 3200 and below >= o[D.F_Y] - 300 and below > Stage.NO_FLOOR and rng.randf() < 0.05 + 0.1 * level:
+			return D.IN_DOWN
+	return 0
+
+## A zip line (any stage with one; from _decide, -1: not now): decided once a second, a CPU near the line's high end
+## whose goal is much nearer its low end rides it: to the spot under the line, a jump, Action as its hands come by
+## the cable (gives up after a little over 3 s).
+func _zip_moves(s: SimState, me: PackedInt32Array, tx: int, tz: int) -> int:
+	if me[D.F_ITEM] >= 0 or me[D.F_POLECD] > 0: return -1
+	var lay: Array = Stage.layout(s).get("objs", [])
+	var zi := -1
+	for i in mini(lay.size(), Sim.obj_count(s)):
+		if int(lay[i]["kind"]) == D.OBJ_ZIP:
+			zi = i
+			break
+	if zi < 0: return -1
+	var e: Dictionary = lay[zi]
+	var L := Sim.obj_field(s, zi, D.O_A)
+	if L <= 0: return -1
+	var a: Array = e["a"]
+	var b: Array = e["b"]
+	var lo: Array = b if int(b[1]) <= int(a[1]) else a
+	var hi: Array = a if int(b[1]) <= int(a[1]) else b
+	var win: int = s.round_no * 100000 + s.frame / 60
+	if zip_rolled != win and me[D.F_GROUNDED] == 1:
+		zip_rolled = win
+		var d_me := _d2(me, tx, tz)
+		var d_lo: int = (int(lo[0]) - tx) * (int(lo[0]) - tx) + (int(lo[2]) - tz) * (int(lo[2]) - tz)
+		if s.frame >= zip_until and _d2(me, hi[0], hi[2]) < 4500 * 4500 and d_me > 6000 * 6000 and d_lo * 4 < d_me \
+				and rng.randf() < 0.25 + 0.45 * level:
+			zip_until = s.frame + 200
+	if s.frame >= zip_until: return -1
+	var def: Dictionary = FighterDB.defs[me[D.F_CHAR]]
+	var hands: int = me[D.F_Y] + int(def["hurt_height"]) + 200
+	var dx: int = int(b[0]) - int(a[0])
+	var dy: int = int(b[1]) - int(a[1])
+	var dz: int = int(b[2]) - int(a[2])
+	var t := clampi(((me[D.F_X] - int(a[0])) * dx + (hands - int(a[1])) * dy + (me[D.F_Z] - int(a[2])) * dz) / L, Sim.ZIP_END * 3, L - Sim.ZIP_END * 3)
+	var q := Sim.zip_point(e, L, t)
+	var reach: int = int(e.get("reach", Sim.ZIP_REACH)) - 100
+	var ex: int = me[D.F_X] - q[0]
+	var ey: int = hands - q[1]
+	var ez: int = me[D.F_Z] - q[2]
+	if me[D.F_GROUNDED] == 0:
+		if me[D.F_STATE] == D.S_AIR and ex * ex + ey * ey + ez * ez <= reach * reach:
+			return D.IN_ACTION if (last_out & D.IN_ACTION) == 0 else 0
+		return 0
+	if not me[D.F_STATE] in [D.S_IDLE, D.S_RUN]: return -1
+	if ex * ex + ez * ez < 350 * 350:
+		if absi(me[D.F_VX]) + absi(me[D.F_VZ]) > 20: return 0   # (stop first: a running jump would carry us past it)
+		return D.IN_JUMP if (last_out & D.IN_JUMP) == 0 else 0
+	return _toward_exact(me, q[0], q[2])
+
 ## The countdown: better CPUs press Attack right on GO (a perfect start); worse ones miss it, or jump the gun.
 func _start_try(s: SimState, out: int) -> int:
 	if start_round != s.round_no:
@@ -210,6 +900,31 @@ func _hop_gap(s: SimState, me: PackedInt32Array, want: int, dirs: int) -> int:
 		return want
 	return want & ~(D.IN_UP | D.IN_DOWN | D.IN_LEFT | D.IN_RIGHT)
 
+## Canopy Village: about to walk off a deck's (or a bridge's) edge with the goal still up in the canopy? Hold back at
+## the edge (a fall to the net is a detour: the way round is a bridge, _canopy_route); after 1.5-3 s by level with
+## nowhere better to go, step off anyway. A goal down on the net: off we go.
+func _edge_guard(s: SimState, me: PackedInt32Array, want: int, dirs: int) -> int:
+	if me[D.F_GROUNDED] == 0 or me[D.F_Y] < Stage.CANOPY_UP_Y or not me[D.F_STATE] in [D.S_IDLE, D.S_RUN]: return want
+	if goal_y < me[D.F_Y] - 1200: return want
+	var sx := (1 if dirs & D.IN_RIGHT else 0) - (1 if dirs & D.IN_LEFT else 0)
+	var sz := (1 if dirs & D.IN_UP else 0) - (1 if dirs & D.IN_DOWN else 0)
+	var cy := FX.cos_q(Sim.input_yaw)
+	var sy := FX.sin_q(Sim.input_yaw)
+	var wx := sx * cy + sz * sy
+	var wz := -sx * sy + sz * cy
+	var wl := maxi(FX.isqrt(wx * wx + wz * wz), 1)
+	var ax: int = me[D.F_X] + wx * 700 / wl
+	var az: int = me[D.F_Z] + wz * 700 / wl
+	if Stage.surface_below(s, ax, az, me[D.F_Y] + Sim.STEP_UP) >= me[D.F_Y] - 300:
+		ledge_wait = maxi(ledge_wait - 1, 0)
+		return want   # not an edge
+	ledge_wait += 1
+	var wait := 90 + int(90.0 * level)
+	if ledge_wait > wait:
+		if ledge_wait > wait + 60: ledge_wait = 0
+		return want
+	return want & ~(D.IN_UP | D.IN_DOWN | D.IN_LEFT | D.IN_RIGHT)
+
 ## Stick bits at right angles to dirs (one side or the other).
 func _side_bits(dirs: int, left: bool) -> int:
 	var x := (1 if dirs & D.IN_RIGHT else 0) - (1 if dirs & D.IN_LEFT else 0)
@@ -240,6 +955,13 @@ func _decide(s: SimState) -> int:
 		hold_ticks = 0
 		return _down_play(s, me)
 	down_plan = false
+	if me[D.F_STATE] == D.S_ZIP:   # riding a zip line
+		hold_ticks = 0
+		zip_until = -1
+		return _zip_ride(s, me)
+	if me[D.F_STATE] == D.S_MAGNET:   # held up by a crane's magnet: nothing to do till it drops us
+		hold_ticks = 0
+		return 0
 	var rescue := _rescue_play(s, me)
 	if rescue >= 0:
 		hold_ticks = 0
@@ -401,7 +1123,83 @@ func _decide(s: SimState) -> int:
 					return D.IN_JUMP if rng.randf() < 0.3 + 0.6 * level else 0
 			if rng.randf() < 0.5 + 0.45 * level:
 				var side := 1 if dzc > 0 or (dzc == 0 and lz < 0) else -1
-				return _toward_exact(me, me[D.F_X], lz + side * (Stage.CLAW_HW + 2000))
+				return _toward_exact(me, _past_bumpers(me, lz + side * (Stage.CLAW_HW + 2000)) if Stage.has_bumpers(s) else me[D.F_X], lz + side * (Stage.CLAW_HW + 2000))
+	# Clawtrap Arcade (2026-11-28): while the claw comes and sweeps, keep sideways clear of the pinball bumpers (one would
+	# bounce us back into its lane)
+	if Stage.has_bumpers(s) and Stage.claw_state(s) > 0 and me[D.F_Y] < Stage.BUMPER_H + 600:
+		var bm := _bumper_moves(me)
+		if bm >= 0: return bm
+	# Rail Runner: off the boxcar roofs (and the plank) before the low bridge comes over (the deck is under it); off a
+	# steam valve while it passes (one would throw us up into it)
+	var lbs := Stage.lowbridge_state(s)
+	if lbs > 0 and me[D.F_GROUNDED] == 1:
+		if me[D.F_Y] >= Stage.LOWB_Y:
+			if rng.randf() < 0.6 + 0.4 * level:
+				return _toward_exact(me, me[D.F_X], 1600)   # (the roofs' and the plank's near edge: z 3800 / 4500; the deck below)
+		elif me[D.F_Y] < 300:
+			# now and then a CPU near the signal lever runs to it and throws it (the viaduct: no bridge)
+			var bcyc := s.round_no * 1000 + s.stage_timer / Stage.LOWB_EVERY
+			var lp: Array = Stage.layout(s)["objs"][Stage.RAIL_LEVER]["pos"]
+			if lever_rolled != bcyc:
+				lever_rolled = bcyc
+				if _d2(me, lp[0], lp[2]) < 4500 * 4500 and rng.randf() < 0.2 + 0.4 * level: lever_cyc = bcyc
+			if lever_cyc == bcyc:
+				var go := _toward_exact(me, lp[0], lp[2])
+				if _d2(me, lp[0], lp[2]) < 900 * 900 and me[D.F_STATE] in [D.S_IDLE, D.S_RUN]:
+					return go | (D.IN_ATTACK if (last_out & D.IN_ATTACK) == 0 else 0)
+				return go
+			for e in Stage.layout(s).get("objs", []):
+				if int(e["kind"]) != D.OBJ_PAD: continue
+				var bx: Array = e["box"]
+				if me[D.F_X] > bx[0] - 400 and me[D.F_X] < bx[1] + 400 and me[D.F_Z] > bx[2] - 400 and me[D.F_Z] < bx[3] + 400:
+					var out_z: int = bx[2] - 1500 if me[D.F_Z] - bx[2] < bx[3] - me[D.F_Z] else bx[3] + 1500
+					return _toward_exact(me, me[D.F_X], out_z)
+	# Hollowmoor Manor: out of a creaking chandelier's ring; off the trapdoors while they warn; and now and then a CPU
+	# near the gargoyle lever throws it while a foe stands on the trapdoors
+	if s.stage_phase == Stage.PH_MANOR:
+		var mo := _manor_moves(s, me)
+		if mo >= 0: return mo
+	# Scrapjaw Yard: out of the crusher's mouth while it hisses; off the conveyor's far end before a slam; out from under
+	# the magnet while it crackles; and now and then a CPU near the control booth hits it to take the crane
+	if s.stage_phase == Stage.PH_SCRAP:
+		var sm := _scrap_moves(s, me)
+		if sm >= 0: return sm
+	# Tidewater Aquarium: out of the clam's mouth before it snaps; off a geyser while it bubbles; and now and then a CPU
+	# near the flood valve turns it
+	if s.stage_phase == Stage.PH_AQUA:
+		var am := _aqua_moves(s, me)
+		if am >= 0: return am
+	# Stormbreak Galleon: off the cabin roof when the helm is thrown (the boom is coming across); now and then a CPU near
+	# the helm throws it at a foe up there; on Castaway Island, now and then a CPU digs up the X
+	if s.stage_phase == Stage.PH_SHIP or s.stage_phase == Stage.PH_SINK or s.stage_phase == Stage.PH_ISLAND:
+		var gm := _galleon_moves(s, me)
+		if gm >= 0: return gm
+	# Skyhook Dock: out of the cargo net's path (or over it); now and then a CPU near the winch swings it at a foe
+	if s.stage_phase == Stage.PH_DOCK or s.stage_phase == Stage.PH_WARN:
+		var dm := _dock_moves(s, me)
+		if dm >= 0: return dm
+	# Gearworks Foundry, Clocktower Square, Rivetworks Depot: out of the ladle's channel, over the bell's shockwave, off
+	# the cart's track; now and then a CPU near the lever / bell / cart sets it off at a foe
+	if s.stage_phase == Stage.PH_FOUNDRY or s.stage_phase == Stage.PH_CLOCK or s.stage_phase == Stage.PH_MIDNIGHT or s.stage_phase == Stage.PH_DEPOT:
+		var um := _upg2_moves(s, me)
+		if um >= 0: return um
+	# Sunscorch Ruins, Frostpeak Observatory (2026-11-28): out of the idol's lane while its ball comes, out of the snowball
+	# cannon's line; now and then a CPU near the idol / cannon sets it off at a foe
+	if s.stage_phase == Stage.PH_RUINS or s.stage_phase == Stage.PH_FROST or s.stage_phase == Stage.PH_BLIZZARD:
+		var u3 := _upg3_moves(s, me)
+		if u3 >= 0: return u3
+	# Canopy Village: out from under the coconuts; back up off the net; over the bridges to a foe on another deck
+	goal_y = ty
+	if s.stage_phase == Stage.PH_CANOPY:
+		var cm := _canopy_moves(s, me, ty)
+		if cm >= 0: return cm
+	# a zip line (Canopy Village's; any stage's): ride it toward a far-off goal now and then
+	if Stage.has_zip(s):
+		var zm := _zip_moves(s, me, tx, tz)
+		if zm >= 0: return zm
+	if s.stage_phase == Stage.PH_CANOPY and me[D.F_GROUNDED] == 1 and me[D.F_Y] >= Stage.CANOPY_UP_Y - 100 and ty >= Stage.CANOPY_UP_Y - 300:
+		var cr := _canopy_route(s, me, tx, tz)
+		if cr >= 0: return cr
 	# Frostpeak: step out of the icicle rings
 	if Stage.icicle_state(s) == 1:
 		for sp in Stage.icicle_spots(s):

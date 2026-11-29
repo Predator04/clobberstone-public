@@ -34,6 +34,11 @@ var _last_pick := {}     # "corvo/hurt" -> last path, to avoid repeats
 var _announce_queue: Array = []   # [play_at_msec, name]
 var _say_queue: Array = []        # [play_at_msec, seat, who, event, prio]
 var log_events := false  # --sfx-log: print every sound (for testing without an audio device)
+## The instant KO replay is on (main.gd sets it): voices and the announcer are not heard a second time (a second
+## "KNOCKOUT!", the scream and the attack shouts of the last seconds, which players heard as the game's audio doubling;
+## 2026-11-27). Hits and the rest of the replay's sounds still play. Lines queued before it (the winner's) still do.
+var quiet_voices := false
+var _draining := false
 ## Chatter limits (msec). prio 1 = attack/hurt chatter, 2 = reactions, 3 = big moments (never limited).
 const SEAT_GAP := {1: 7000, 2: 3500}   # quiet time per fighter after they speak
 const CHATTER_GAP := 2500              # any fighter's chatter blocks everyone's chatter this long
@@ -204,6 +209,7 @@ func set_music_on(on: bool) -> void:
 
 ## Announcer line. interrupt=false waits for the current call to finish; delay is in seconds.
 func announce(name: String, interrupt := true, delay := 0.0) -> void:
+	if quiet_voices and not _draining: return
 	var now := Time.get_ticks_msec()
 	if delay > 0.0 or (not interrupt and _voice.playing):
 		var at := now + int(delay * 1000.0)
@@ -232,6 +238,7 @@ func _announce_free_at() -> int:
 ## prio: 1 chatter (attacks, light hurt), 2 reactions, 3 big moments (KO, transform, fusion, win).
 func say(seat: int, who: String, event: String, prio := 1, chance := 1.0, delay := 0.0) -> void:
 	if seat < 0 or seat >= _seat_voice.size(): return
+	if quiet_voices and not _draining: return
 	if chance < 1.0 and randf() > chance: return
 	var key := who + "/" + event
 	if not _lines.has(key): return
@@ -268,12 +275,16 @@ func _process(_delta: float) -> void:
 		_announce_queue.sort_custom(func(a, b): return a[0] < b[0])
 		if _announce_queue[0][0] <= now and not _voice.playing:
 			var q: Array = _announce_queue.pop_front()
+			_draining = true
 			announce(q[1])
+			_draining = false
 	var i := 0
 	while i < _say_queue.size():
 		var q: Array = _say_queue[i]
 		if q[0] <= now:
 			_say_queue.remove_at(i)
+			_draining = true
 			say(q[1], q[2], q[3], q[4])
+			_draining = false
 		else:
 			i += 1

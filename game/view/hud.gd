@@ -83,6 +83,7 @@ var face_cache := {}
 var faces_reused := 0   # (how many the last setup() kept: main.gd's view timing log)
 
 func setup(s: SimState, slots: Array) -> void:
+	results_shown = -1   # (the cards and the results table are built anew: fill the table again. After an instant replay or a NEW CHALLENGER on the results it stayed empty)
 	for k in face_cache:   # (taken off the old cards first, so freeing those doesn't free them)
 		var fc: Variant = face_cache[k]
 		if is_instance_valid(fc) and fc.get_parent() != null: fc.get_parent().remove_child(fc)
@@ -999,6 +1000,15 @@ func _phase_text(s: SimState, t: float) -> void:
 	var txt := ""
 	var col := Color(1, 0.9, 0.6)
 	match s.stage_phase:
+		Stage.PH_DOCK:
+			var wst := Stage.winch_state(s)
+			var wown := Sim.obj_field(s, Stage.DOCK_WINCH, D.O_OWNER)
+			if wst == 1:
+				txt = tr("P%d SWUNG THE CARGO NET!  OUT OF ITS PATH!") % (wown + 1) if wown >= 0 else "THE CARGO NET!  OUT OF ITS PATH!"
+				col = Color(1, 0.6, 0.2).lerp(Color(1, 0.95, 0.7), 0.5 + 0.5 * sin(t * 16.0))
+			elif wst == 2:
+				txt = "JUMP IT!"
+				col = Color(1, 0.75, 0.35)
 		Stage.PH_WARN:
 			txt = "THE DOCK IS BREAKING LOOSE!"
 			col = Color(1, 0.35, 0.2).lerp(Color(1, 0.9, 0.5), 0.5 + 0.5 * sin(t * 14.0))
@@ -1017,9 +1027,26 @@ func _phase_text(s: SimState, t: float) -> void:
 			elif fl == 2:
 				txt = tr("MOLTEN FLOOR!   %d") % ceili((Stage.FLOOD_END - ft) / 60.0)
 				col = Color(1, 0.55, 0.15)
+			else:
+				var lst := Stage.ladle_state(s)
+				var lown := Sim.obj_field(s, Stage.FOUNDRY_LADLE, D.O_OWNER)
+				if lst == 1:
+					txt = tr("P%d TIPPED THE LADLE!  OFF THE MARKED STRIP!") % (lown + 1) if lown >= 0 else "THE LADLE IS TIPPING!  OFF THE MARKED STRIP!"
+					col = Color(1, 0.45, 0.1).lerp(Color(1, 0.92, 0.55), 0.5 + 0.5 * sin(t * 16.0))
+				elif lst == 2:
+					txt = "MOLTEN POUR!"
+					col = Color(1, 0.6, 0.2)
 		Stage.PH_CLOCK, Stage.PH_MIDNIGHT:
 			var hs := Stage.hand_state(s)
-			if s.stage_phase == Stage.PH_MIDNIGHT and s.stage_timer < 210:
+			var bst := Stage.bell_state(s)
+			var bown := Sim.obj_field(s, Stage.CLOCK_BELL, D.O_OWNER)
+			if bst == 1:
+				txt = tr("P%d RANG THE BELL!  JUMP THE SHOCKWAVE!") % (bown + 1) if bown >= 0 else "THE BELL!  JUMP THE SHOCKWAVE!"
+				col = Color(1, 0.8, 0.3).lerp(Color(1, 1, 0.8), 0.5 + 0.5 * sin(t * 16.0))
+			elif bst == 2:
+				txt = "BONG!"
+				col = Color(1, 0.88, 0.5)
+			elif s.stage_phase == Stage.PH_MIDNIGHT and s.stage_timer < 210:
 				txt = "MIDNIGHT!  UP ON THE HOUR STONES!"
 				col = Color(0.7, 0.8, 1.0).lerp(Color(1, 1, 1), 0.5 + 0.5 * sin(t * 10.0))
 			elif s.stage_phase == Stage.PH_CLOCK and Stage.shift_warning(s) > 0:
@@ -1034,16 +1061,30 @@ func _phase_text(s: SimState, t: float) -> void:
 				col = Color(1, 0.85, 0.45)
 		Stage.PH_SHIP:
 			var wv := Stage.wave_state(s)
+			var hs := Stage.heel_state(s)
+			var hown := Sim.obj_field(s, Stage.SHIP_HELM, D.O_OWNER)
 			if s.stage_timer < 150: txt = "STORMBREAK GALLEON"
+			elif wv == 2: txt = "HOLD ON!"
+			elif hs == 2:
+				txt = "SHE'S HEELING OVER!  HOLD ON!"
+				col = Color(0.75, 0.92, 1.0)
 			elif wv == 1:
 				txt = "BIG WAVE!  GET UP ON THE FORE OR AFT DECK!"
 				col = Color(0.6, 0.9, 1.0).lerp(Color(1, 1, 1), 0.5 + 0.5 * sin(t * 14.0))
-			elif wv == 2: txt = "HOLD ON!"
+			elif hs == 1:
+				txt = tr("P%d SPUN THE WHEEL!  OFF THE ROOF, THE BOOM IS COMING!") % (hown + 1) if hown >= 0 else "HARD OVER!  OFF THE ROOF, THE BOOM IS COMING!"
+				col = Color(1, 0.5, 0.25).lerp(Color(1, 0.95, 0.65), 0.5 + 0.5 * sin(t * 16.0))
 		Stage.PH_SINK:
 			txt = "SHE'S BREAKING UP ON THE REEF!"
 			col = Color(1, 0.5, 0.3).lerp(Color(1, 0.9, 0.6), 0.5 + 0.5 * sin(t * 14.0))
 		Stage.PH_ISLAND:
+			var dg := Stage.dig_ago(s)
+			var down := Sim.obj_field(s, Stage.ISLAND_DIG, D.O_OWNER)
 			if s.stage_timer < 150: txt = "CASTAWAY ISLAND!"
+			elif s.stage_timer < 330 and Stage.dig_ready(s): txt = "X MARKS THE SPOT!  HIT IT TO DIG!"
+			elif dg >= 0 and dg < 120:
+				txt = tr("P%d DUG UP SOME TREASURE!") % (down + 1) if down >= 0 else "TREASURE!"
+				col = Color(1, 0.85, 0.35)
 		Stage.PH_FROST, Stage.PH_BLIZZARD:
 			var ic := Stage.icicle_state(s)
 			var gs := Stage.gust_state(s)
@@ -1063,6 +1104,110 @@ func _phase_text(s: SimState, t: float) -> void:
 			elif ic == 1:
 				txt = "ICICLES!  STEP OUT OF THE RINGS!"
 				col = Color(0.7, 0.9, 1.0).lerp(Color(1, 1, 1), 0.5 + 0.5 * sin(t * 14.0))
+			else:
+				var cst := Stage.cannon_state(s)
+				var cown := Sim.obj_field(s, Stage.FROST_CANNON, D.O_OWNER)
+				if cst == 1:
+					txt = tr("P%d MANS THE SNOW CANNON!  OUT OF ITS AIM!") % (cown + 1) if cown >= 0 else "THE SNOW CANNON IS AIMING!  OUT OF ITS AIM!"
+					col = Color(0.55, 0.85, 1.0).lerp(Color(1, 1, 1), 0.5 + 0.5 * sin(t * 16.0))
+				elif cst == 2:
+					txt = "SNOWBALLS!"
+					col = Color(0.8, 0.93, 1.0)
+		Stage.PH_RAIL:
+			var lb := Stage.lowbridge_state(s)
+			var lv_ago := Stage.lever_ago(s)
+			if s.stage_timer < 150: txt = "RAIL RUNNER"
+			elif lb == 1:
+				txt = tr("LOW BRIDGE!  GET DOWN OFF THE ROOFS!   %d") % ceili((Stage.LOWB_SWEEP_AT - s.stage_timer % Stage.LOWB_EVERY) / 60.0)
+				col = Color(1, 0.35, 0.2).lerp(Color(1, 0.95, 0.6), 0.5 + 0.5 * sin(t * 16.0))
+			elif lb == 2:
+				txt = "DUCK!"
+				col = Color(1, 0.5, 0.3)
+			elif Stage.on_viaduct(s) and lv_ago < 120:
+				txt = "SWITCHED TO THE VIADUCT!  NO BRIDGES, BUT HOLD ON!"
+				col = Color(0.6, 1.0, 0.65).lerp(Color.WHITE, 0.5 + 0.5 * sin(t * 12.0))
+			elif not Stage.on_viaduct(s) and lv_ago < 120:
+				txt = "BACK ON THE MAIN LINE!"
+				col = Color(1, 0.85, 0.45)
+			elif Stage.rattle_state(s) >= 1:
+				txt = "HOLD ON!"
+				col = Color(0.85, 0.95, 1.0)
+		Stage.PH_MANOR:
+			var chs := Stage.chand_state(s)
+			var tst := Stage.trap_state(s)
+			if s.stage_timer < 150: txt = "HOLLOWMOOR MANOR"
+			elif chs == 1 or chs == 2:
+				txt = tr("THE CHANDELIER!  GET OUT FROM UNDER IT!   %d") % maxi(ceili(Stage.chand_left(s) / 60.0), 1)
+				col = Color(1, 0.55, 0.2).lerp(Color(1, 0.95, 0.65), 0.5 + 0.5 * sin(t * 16.0))
+			elif chs == 3 and s.stage_timer % Stage.CHAND_EVERY < Stage.CHAND_LAND_AT + 60:
+				txt = "CRASH!"
+				col = Color(1, 0.8, 0.45)
+			elif tst == 2:
+				txt = "TRAPDOORS!  STEP OFF!"
+				col = Color(1, 0.45, 0.2).lerp(Color.WHITE, 0.5 + 0.5 * sin(t * 18.0))
+			elif tst == 1 and Stage.trap_left(s) > 300:
+				txt = "DOWN TO THE CELLAR!"
+				col = Color(0.65, 1.0, 0.6)
+			elif Stage.book_state(s) == 1:
+				txt = "THE BOOKCASES ARE TURNING!"
+				col = Color(0.8, 0.6, 1.0).lerp(Color.WHITE, 0.5 + 0.5 * sin(t * 12.0))
+		Stage.PH_CANOPY:
+			var cst := Stage.coco_state(s)
+			var snapped := -1
+			for i in Stage.CANOPY_BRIDGES:
+				if Sim.obj_state(s, i) == 1 and s.frame - Sim.obj_last(s, i) < 75: snapped = i
+			if s.stage_timer < 150: txt = "CANOPY VILLAGE"
+			elif cst == 1 or cst == 2:
+				txt = tr("COCONUTS!  OUT FROM UNDER THE BRANCH!   %d") % maxi(ceili(Stage.coco_left(s) / 60.0), 1)
+				col = Color(1, 0.7, 0.25).lerp(Color(1, 0.97, 0.7), 0.5 + 0.5 * sin(t * 16.0))
+			elif cst == 3 and s.stage_timer % Stage.COCO_EVERY < Stage.COCO_HIT_AT + 50:
+				txt = "BONK!"
+				col = Color(1, 0.85, 0.5)
+			elif snapped >= 0:
+				txt = "SNAP!  THE BRIDGE IS DOWN!"
+				col = Color(1, 0.75, 0.4)
+		Stage.PH_SCRAP:
+			var crs := Stage.crush_state(s)
+			var mop := Sim.crane_operator(s, Stage.SCRAP_MAGNET)
+			var took := s.frame - Sim.obj_last(s, Stage.SCRAP_BOOTH)
+			if s.stage_timer < 150: txt = "SCRAPJAW YARD"
+			elif crs == 1 or crs == 2:
+				txt = tr("THE CRUSHER!  OUT OF ITS JAWS!   %d") % maxi(ceili(Stage.crush_left(s) / 60.0), 1)
+				col = Color(1, 0.55, 0.15).lerp(Color(1, 0.95, 0.55), 0.5 + 0.5 * sin(t * 16.0))
+			elif crs == 3 and s.stage_timer % Stage.CRUSH_EVERY < Stage.CRUSH_HIT_AT + 45:
+				txt = "CRUNCH!"
+				col = Color(1, 0.8, 0.4)
+			elif Sim.obj_state(s, Stage.SCRAP_MAGNET) == Stage.CR_CHARGE:
+				txt = "MAGNET!  OUT FROM UNDER IT!"
+				col = Color(1, 0.35, 0.3).lerp(Color(1, 0.95, 0.6), 0.5 + 0.5 * sin(t * 20.0))
+			elif mop >= 0 and took < 120:
+				txt = tr("P%d HAS THE MAGNET CRANE!") % (mop + 1)
+				col = Color(0.55, 0.8, 1.0).lerp(Color.WHITE, 0.5 + 0.5 * sin(t * 12.0))
+		Stage.PH_AQUA:
+			var ws := Stage.water_state(s)
+			var ago := Stage.flood_ago(s)
+			var vown := Sim.obj_field(s, Stage.AQUA_VALVE, D.O_OWNER)
+			var cst := Stage.clam_state(s, Stage.AQUA_CLAM)
+			var cl := Sim.obj_last(s, Stage.AQUA_CLAM)
+			var burst := false
+			for ti in Stage.AQUA_TANKS:
+				if Sim.obj_state(s, ti) == 1 and s.frame - Sim.obj_last(s, ti) < 60: burst = true
+			if s.stage_timer < 150: txt = "TIDEWATER AQUARIUM"
+			elif cst == Stage.CL_WARN:
+				txt = tr("THE CLAM IS CLOSING!  GET OUT!   %d") % maxi(ceili(Stage.clam_left(s, Stage.AQUA_CLAM) / 60.0), 1)
+				col = Color(1, 0.45, 0.6).lerp(Color(1, 0.95, 0.7), 0.5 + 0.5 * sin(t * 16.0))
+			elif cl >= 0 and s.frame - cl < 50 and Sim.obj_field(s, Stage.AQUA_CLAM, D.O_OWNER) > 0:
+				txt = "CHOMP!"
+				col = Color(1, 0.6, 0.75)
+			elif burst:
+				txt = "SPLASH!"
+				col = Color(0.55, 0.9, 1.0)
+			elif ws == 1:
+				txt = tr("P%d OPENED THE FLOOD VALVE!") % (vown + 1) if vown >= 0 else "THE FLOOD VALVE IS OPEN!"
+				col = Color(0.5, 0.85, 1.0).lerp(Color.WHITE, 0.5 + 0.5 * sin(t * 12.0))
+			elif ws == 2 or (ws == 3 and ago < Stage.FLOOD_FULL_AT + 90):
+				txt = "FLOOD!  MIND THE CURRENT!"
+				col = Color(0.45, 0.8, 1.0).lerp(Color(0.85, 1.0, 1.0), 0.5 + 0.5 * sin(t * 10.0))
 		Stage.PH_ARCADE:
 			var cs := Stage.claw_state(s)
 			if s.stage_timer < 150: txt = "CLAWTRAP ARCADE"
@@ -1071,9 +1216,24 @@ func _phase_text(s: SimState, t: float) -> void:
 				col = Color(1, 0.85, 0.3).lerp(Color(1, 1, 0.85), 0.5 + 0.5 * sin(t * 14.0))
 			elif cs == 2: txt = "JUMP IT!"
 			elif s.stage_timer % Stage.CLAW_EVERY < 90 and s.stage_timer > Stage.CLAW_EVERY: txt = "A PRIZE!"
+			else:
+				# (2026-11-28) somebody just bounced off a pinball bumper
+				for i in mini(Sim.obj_count(s), Stage.BUMPERS.size()):
+					var bo := Sim.obj_field(s, i, D.O_OWNER)
+					if bo >= 0 and Sim.obj_last(s, i) >= 0 and s.frame - Sim.obj_last(s, i) < 40:
+						txt = "BOING!"
+						col = Color(1, 0.55, 0.85).lerp(Color(1, 0.95, 0.5), 0.5 + 0.5 * sin(t * 18.0))
 		Stage.PH_RUINS:
 			var bs := Stage.boulder_state(s)
+			var rst := Stage.roll_state(s)
+			var rown := Sim.obj_field(s, Stage.RUINS_IDOL, D.O_OWNER)
 			if s.stage_timer < 150: txt = "SUNSCORCH RUINS"
+			elif rst == 1:
+				txt = tr("P%d WOKE THE SUN IDOL!  OFF THE STONE LANE!") % (rown + 1) if rown >= 0 else "THE SUN IDOL STIRS!  OFF THE STONE LANE!"
+				col = Color(1, 0.75, 0.25).lerp(Color(1, 0.95, 0.65), 0.5 + 0.5 * sin(t * 16.0))
+			elif rst == 2:
+				txt = "ROLLING STONE!"
+				col = Color(1, 0.8, 0.4)
 			elif bs == 1:
 				txt = tr("BOULDER!  CLEAR THE NORTH AVENUE!") if Stage.boulder_lane(s)[0] > 0 else tr("BOULDER!  CLEAR THE SOUTH AVENUE!")
 				col = Color(1, 0.7, 0.3).lerp(Color(1, 0.95, 0.7), 0.5 + 0.5 * sin(t * 14.0))
@@ -1090,7 +1250,15 @@ func _phase_text(s: SimState, t: float) -> void:
 				txt = "SPIKE TRAPS!"
 				col = Color(1, 0.55, 0.3)
 		Stage.PH_DEPOT:
-			if s.stage_timer < 150: txt = "RIVETWORKS DEPOT"
+			var cst := Stage.cart_state(s)
+			var cown := Sim.obj_field(s, Stage.DEPOT_CART, D.O_OWNER)
+			if cst == 1:
+				txt = tr("P%d SENT THE CART!  OFF THE TRACK!") % (cown + 1) if cown >= 0 else "THE CART IS COMING!  OFF THE TRACK!"
+				col = Color(1, 0.6, 0.15).lerp(Color(1, 0.95, 0.65), 0.5 + 0.5 * sin(t * 16.0))
+			elif cst == 2:
+				txt = "CLEAR THE TRACK!"
+				col = Color(1, 0.75, 0.3)
+			elif s.stage_timer < 150: txt = "RIVETWORKS DEPOT"
 			elif Stage.belts_about_to_turn(s) or (s.hazards == 1 and absi(Stage.belt_speed(s)) < Stage.BELT_SPEED and s.stage_timer > Stage.BELT_RAMP):
 				txt = "BELTS REVERSING!"
 				col = Color(1, 0.7, 0.2).lerp(Color(1, 0.95, 0.6), 0.5 + 0.5 * sin(t * 14.0))

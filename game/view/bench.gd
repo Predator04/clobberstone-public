@@ -25,8 +25,12 @@ const STAGE := 2        # Clocktower Square: the most work for the graphics card
 const RESULTS := "user://benchmark.txt"
 const CROWDED := 0.4    # this share of the game's graphics memory off the card: other programs have filled it
 
-## What the menu starts the fight with (the same four fighters and the same fight every time).
+## What the menu starts the fight with (the same four fighters and the same fight every time). Its --items=2 is set
+## on the player's ITEMS rule by main.gd like any fight's arguments: the rule as it was is kept here and put back
+## when the benchmark ends (it used to stay at NORMAL and be saved by the next change of any setting).
+static var _keep_items := -1
 static func args() -> PackedStringArray:
+	_keep_items = GameConfig.rules_items
 	return PackedStringArray(["--demo", "--bench", "--stage=%d" % STAGE, "--items=2", "--p1=0", "--cpus=5,3,8"])
 
 var main: Node = null
@@ -83,6 +87,9 @@ func _exit_tree() -> void:
 	if _mem_thread != null: _mem_thread.wait_to_finish()
 
 func _restore() -> void:
+	if _keep_items >= 0:
+		GameConfig.rules_items = _keep_items
+		_keep_items = -1
 	if not GameConfig.bench_free: return
 	GameConfig.bench_free = false
 	GameConfig.apply_frame_rate()

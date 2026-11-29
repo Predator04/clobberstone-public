@@ -12,7 +12,8 @@ static func summary() -> String:
 	var n := 0
 	for i in Sim.MUTATOR_NAMES.size():
 		if GameConfig.rules_mutators & (1 << i): n += 1
-	return "MUTATORS: " + ("OFF" if n == 0 else str(n)) + ("  ·  GHOSTS ON" if GameConfig.rules_ghosts else "")
+	var tr_ := func(x: String) -> String: return TranslationServer.translate(x)
+	return tr_.call("MUTATORS") + ": " + (tr_.call("OFF") if n == 0 else str(n)) + (("  ·  " + tr_.call("GHOSTS ON")) if GameConfig.rules_ghosts else "")
 
 ## The mutators to play with: the ticked ones that aren't locked (what main.gd / NetSession hand to Sim.set_mutators).
 static func active_mask() -> int:

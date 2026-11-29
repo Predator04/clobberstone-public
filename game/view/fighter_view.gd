@@ -244,7 +244,7 @@ func pose(f: PackedInt32Array, alpha: float, t: float) -> void:
 			rig.scale = Vector3(1.12, 0.84, 1.12)
 		D.S_AIR:
 			lean = -0.1
-		D.S_HANG:
+		D.S_HANG, D.S_MAGNET:
 			fist_fwd = 0.1
 			fist_y = h * 1.15
 		D.S_ATTACK:

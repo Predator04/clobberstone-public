@@ -14,7 +14,8 @@ const PAINT_TILE := {
 	"brass": 1.2, "iron": 1.6, "crate": 1.0, "hull": 2.0, "canvas": 3.0, "brick": 1.6, "grate": 1.0, "hazard": 1.2,
 	"roof": 2.0, "plaster_trim": 2.0, "depot_brick": 1.8, "depot_roof": 2.5, "depot_door": 2.0, "rock": 3.0,
 	"sailcloth": 3.0, "mastwood": 1.5, "ruins_column": 3.5, "ruins_tile": 1.2, "frost_snow": 3.0, "frost_ice": 5.0,
-	"frost_rock": 3.0, "arcade_tile_a": 1.6, "arcade_tile_b": 1.6, "arcade_sea": 6.0,
+	"frost_rock": 3.0, "arcade_tile_a": 1.6, "arcade_tile_b": 1.6, "arcade_sea": 6.0, "rail_deck": 2.6,
+	"manor_floor": 4.0, "canopy_deck": 3.0, "scrap_floor": 4.0, "aqua_floor": 3.5,
 }
 
 var mats := {}
@@ -30,6 +31,24 @@ var backdrop: Node3D
 var backdrop_home := Vector3.ZERO
 var phase_t := 0.0
 var lifts: Array[StagePlatforms] = []   # moving platforms, updated every frame
+# Skyhook Dock's own toys (2026-11-28; built by this class's build() only, never by the stages built on it): the cargo
+# winch and its net, the zip line from the gondola. (dk_*: names no subclass uses.)
+var dock_toys := false
+var dk_slew: Node3D           # turns round the winch: the winch model, its long jib, the rope and the net
+var dk_net: Node3D            # the loaded cargo net, hanging from the jib's tip
+var dk_net_h := 1.6           # its height (m)
+var dk_rope: MeshInstance3D
+var dk_arc: MeshInstance3D    # the net's path on the deck (the warning)
+var dk_arc_mat: ShaderMaterial
+var dk_shadow: MeshInstance3D
+var dk_ring: MeshInstance3D   # round the winch while it's ready
+var dk_lamp: StandardMaterial3D
+var dk_lamp_light: OmniLight3D
+var dk_ang := 1024.0          # the jib's angle now (FX units: 1024 parked, pointing out over the dock's +X edge)
+var dk_drop := 0.0            # the net: 0 hoisted .. 1 down at body height
+var dk_zip_e: Dictionary = {}
+var dk_trolleys: Array = []
+var dk_zip_wheel: Node3D
 
 static func available() -> bool:
 	return ResourceLoader.exists(DIR + "deck_albedo.png")
@@ -38,11 +57,15 @@ func build() -> void:
 	_environment()
 	dock = Node3D.new(); add_child(dock); cur = dock
 	_deck()
-	_poles(Stage.LAYOUTS[Stage.PH_DOCK]["poles"])
-	_platforms(Stage.LAYOUTS[Stage.PH_DOCK]["plats"])
-	_hatches(Stage.LAYOUTS[Stage.PH_DOCK].get("hatches", []))
+	var lay: Dictionary = Stage.LAYOUTS[Stage.PH_DOCK]
+	_poles(lay["poles"], "dock_mast")   # (the dock's mooring masts; every other stage keeps the lamp posts)
+	_platforms(lay["plats"].slice(0, Stage.DOCK_GONDOLA_PLAT))   # (the gondola and the winch's plinth: drawn below)
+	_hatches(lay.get("hatches", []))
 	# _decor() retired: loose cargo is now real, throwable props placed by the sim (Stage layouts "props")
 	_airship()
+	_dock_winch(lay["objs"][Stage.DOCK_WINCH])
+	_dock_zip(lay["objs"][Stage.DOCK_ZIP])
+	dock_toys = true
 	fall = Node3D.new(); add_child(fall); cur = fall
 	_freefall()
 	deck = Node3D.new(); add_child(deck); cur = deck
@@ -223,7 +246,12 @@ func update_occlusion(cam: Vector3, target: Vector3, delta: float) -> void:
 		var d := p.distance_to(a + ab * t)
 		var blocking := d < 2.2 and t < 0.92
 		var want := 0.22 if blocking else 1.0
+		var was: float = g["fade"]
 		g["fade"] = move_toward(g["fade"], want, delta * 3.0)
+		# (nothing to change while the pole is neither fading nor half-faded: these setters re-upload the material
+		# and dirty the mesh every frame even when the value is the same; 2026-11-27)
+		if is_equal_approx(was, g["fade"]) and g.get("set_once", false): continue
+		g["set_once"] = true
 		for mi in g.get("geo", []):   # (a pole wearing a model: the whole mesh fades)
 			(mi as GeometryInstance3D).transparency = 1.0 - g["fade"]
 		for m in g["mats"]:
@@ -337,16 +365,23 @@ func _deck_rails(deck_half: float, brass: Material) -> void:
 			_cyl(0.035, 0.035, rail_y, p, brass, Vector3.ZERO, 8)
 
 ## Poles wear the lamp-post model (PropModels "lamp_post": POLE_H tall, its shaft as thick as the sim's pole) when
-## it's installed; the brass cylinders below are the fallback.
+## it's installed (or another column model: `nm`, the dock's mooring masts); the brass cylinders below are the fallback.
 const POLE_H := 8.2
-func _poles(list: Array) -> void:
+## (2026-11-28: a stage's own column model may be fitted `height` tall with its shaft `radius` thick (-1: the sim's
+## pole), for a model whose proportions an 8.2 m post would stretch: the Foundry's pipes, the Square's lamps, the
+## Depot's signals.)
+func _poles(list: Array, nm := "lamp_post", height := POLE_H, radius := -1.0) -> void:
+	if not PropModels.has(nm):
+		nm = "lamp_post"
+		height = POLE_H
+		radius = -1.0
 	for pole in list:
 		var grp := Node3D.new()
 		cur.add_child(grp)
 		var base := FighterView.sim_to_world(pole[0], 0, pole[1])
-		var r := Sim.POLE_R / 1000.0
-		if PropModels.has("lamp_post"):
-			var post := PropModels.column("lamp_post", POLE_H, r)
+		var r := Sim.POLE_R / 1000.0 if radius <= 0.0 else radius
+		if PropModels.has(nm):
+			var post := PropModels.column(nm, height, r)
 			post.position = base
 			post.rotation.y = pole_groups.size() * 1.3   # (no two posts show the same face)
 			grp.add_child(post)
@@ -357,7 +392,7 @@ func _poles(list: Array) -> void:
 			glow.light_energy = 2.4
 			glow.omni_range = 10.0
 			glow.shadow_enabled = false
-			glow.position = base + Vector3(0, POLE_H * 0.9, 0)
+			glow.position = base + Vector3(0, height * 0.9, 0)
 			grp.add_child(glow)
 			pole_groups.append({"pos": base, "mats": [], "geo": geo, "fade": 1.0, "node": grp})
 			continue
@@ -419,16 +454,27 @@ func _decor() -> void:
 			coil.position = p + Vector3(0, k * 0.1, 0)
 			cur.add_child(coil)
 
+## The airship, moored over the dock's far corner: its netted balloon high up behind (mostly above the fight camera's
+## view), and its gondola (PropModels "dock_gondola"; it was a flat box in the old blue "hull" paint) hung on four ropes
+## so that its roof is the sim's gondola walkway (Stage.DOCK_GONDOLA_PLAT: a high perch over the far edge, the zip line
+## starting over it); a mooring line down to a bollard past the deck's corner. Not part of the dock: it casts off and
+## drifts away when the dock falls (backdrop), gondola and all.
+const DK_GONDOLA_H := 2.1   # the gondola's body under its roof (its keel clears a fighter's head)
 func _airship() -> void:
-	var half := Sim.ARENA_HALF / 1000.0
 	var canvas := _plain("canvas", Color(0.86, 0.8, 0.68), 0.0, 0.9)
 	var brass := _pbr("brass", "brass", 1.2, 0.85)
-	var hull := _pbr("hull", "deck", 1.4, 0.0, Color(0.6, 0.42, 0.28))
+	var rope := _plain("rope", Color(0.62, 0.5, 0.33), 0.0, 0.95)
+	var g: Array = Stage.LAYOUTS[Stage.PH_DOCK]["plats"][Stage.DOCK_GONDOLA_PLAT]
+	var gw: float = (g[1] - g[0]) / 1000.0
+	var gd: float = (g[3] - g[2]) / 1000.0
+	var top: float = g[4] / 1000.0
+	var gpos := Vector3((g[0] + g[1]) / 2000.0, top, -(g[2] + g[3]) / 2000.0)
 	var ship := Node3D.new()
-	ship.position = Vector3(0, 7.0, -half - 16.0)
-	add_child(ship)   # not part of the dock: it casts off and flies away when the dock falls
+	ship.position = gpos + Vector3(1.5, 9.0, -3.5)   # (the balloon's middle: high over and a little behind the gondola)
+	add_child(ship)
 	backdrop = ship
 	backdrop_home = ship.position
+	var bal := Vector3(13, 4.6, 4.6)
 	var balloon := MeshInstance3D.new()
 	var sp := SphereMesh.new()
 	sp.radius = 1.0
@@ -437,7 +483,7 @@ func _airship() -> void:
 	sp.rings = 24
 	balloon.mesh = sp
 	balloon.material_override = canvas
-	balloon.scale = Vector3(22, 7, 7)
+	balloon.scale = bal
 	ship.add_child(balloon)
 	for k in 7:
 		var rib := MeshInstance3D.new()
@@ -447,39 +493,522 @@ func _airship() -> void:
 		rib.mesh = tor
 		rib.material_override = brass
 		rib.rotation.z = PI / 2
-		var x := lerpf(-15.0, 15.0, k / 6.0)
-		var rr := sqrt(maxf(1.0 - (x / 22.0) * (x / 22.0), 0.05))
-		rib.scale = Vector3(7.05 * rr, 1, 7.05 * rr)
+		var x := lerpf(-bal.x * 0.7, bal.x * 0.7, k / 6.0)
+		var rr := sqrt(maxf(1.0 - (x / bal.x) * (x / bal.x), 0.05))
+		rib.scale = Vector3(bal.y * 1.007 * rr, 1, bal.z * 1.007 * rr)
 		rib.position.x = x
 		ship.add_child(rib)
-	var gondola := MeshInstance3D.new()
-	var gb := BoxMesh.new()
-	gb.size = Vector3(14, 2.4, 3.6)
-	gondola.mesh = gb
-	gondola.material_override = hull
-	gondola.position = Vector3(0, -8.2, 0)
-	ship.add_child(gondola)
-	for x in [-5.0, 0.0, 5.0]:
-		var line := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.05
-		cm.bottom_radius = 0.05
-		cm.height = 2.2
-		line.mesh = cm
-		line.material_override = brass
-		line.position = Vector3(x, -6.0, 0)
-		ship.add_child(line)
-	# gangplank cable to the deck
-	var cable := MeshInstance3D.new()
-	var cc := CylinderMesh.new()
-	cc.top_radius = 0.06
-	cc.bottom_radius = 0.06
-	cc.height = 16.0
-	cable.mesh = cc
-	cable.material_override = _plain("rope", Color(0.62, 0.5, 0.33), 0.0, 0.95)
-	cable.position = Vector3(0, -2.5, 8.0)
-	cable.rotation.x = 1.15
-	ship.add_child(cable)
+	# the gondola: its roof at the walkway's height, its body below
+	var gl := gpos - ship.position   # (in the ship's space)
+	if PropModels.has("dock_gondola"):
+		var f := PropModels.deck_frac("dock_gondola")
+		var h := DK_GONDOLA_H / maxf(f, 0.5)
+		var m := PropModels.fit("dock_gondola", Vector3(gw + 0.3, h, gd + 0.3))
+		m.position = gl - Vector3(0, DK_GONDOLA_H, 0)
+		ship.add_child(m)
+	else:
+		var gm := _pbr("dk_gondola", "deck", 1.4, 0.0, Color(0.6, 0.42, 0.28))
+		var gb := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(gw, DK_GONDOLA_H, gd)
+		gb.mesh = bm
+		gb.material_override = gm
+		gb.position = gl - Vector3(0, DK_GONDOLA_H / 2, 0)
+		ship.add_child(gb)
+	# the four ropes from its roof's corners up to the balloon's belly
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var lo := gl + Vector3(sx * (gw / 2 - 0.25), 0.35, sz * (gd / 2 - 0.2))
+			var hi := Vector3(lo.x * 0.8, -bal.y * 0.82, sz * bal.z * 0.45)
+			_dk_seg(ship, lo, hi, 0.04, rope)
+	# a mooring line from its nose down to a bollard past the deck's corner
+	var deck_half := Sim.ARENA_HALF / 1000.0 + 2.2
+	var bollard := Vector3(-deck_half + 0.6, 0.0, -deck_half + 0.6)
+	_cyl(0.22, 0.28, 0.7, bollard + Vector3(0, 0.35, 0), brass, Vector3.ZERO, 12)
+	_dk_seg(ship, Vector3(-bal.x * 0.9, -0.5, 0), bollard + Vector3(0, 0.6, 0) - ship.position, 0.05, rope)
+
+## A thin rope / pole between two points, a child of `parent` (in its space).
+func _dk_seg(parent: Node3D, a: Vector3, b: Vector3, r: float, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r; cm.bottom_radius = r
+	cm.height = maxf(a.distance_to(b), 0.001)
+	cm.radial_segments = 6
+	mi.mesh = cm
+	mi.material_override = mat
+	parent.add_child(mi)
+	var mid := (a + b) / 2
+	var dir := (b - a).normalized()
+	if absf(dir.dot(Vector3.UP)) > 0.999: mi.transform = Transform3D(Basis.IDENTITY, mid)
+	else:
+		var axis := Vector3.UP.cross(dir).normalized()
+		mi.transform = Transform3D(Basis(axis, acos(clampf(Vector3.UP.dot(dir), -1.0, 1.0))), mid)
+	return mi
+
+## An unshaded see-through colour (rings, glows): `painted` so CartoonLook leaves it alone.
+func _dk_glow(c: Color, energy := 1.5, alpha := 1.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(c.r, c.g, c.b, alpha)
+	m.emission_enabled = true
+	m.emission = c
+	m.emission_energy_multiplier = energy
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.set_meta("painted", true)
+	return m
+
+## A flat ring of radius r (m), `w` wide, lying on the floor at its node's origin.
+func _dk_ring(r: float, w: float, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = r - w / 2
+	tor.outer_radius = r + w / 2
+	tor.rings = 48
+	mi.mesh = tor
+	mi.material_override = mat
+	mi.scale = Vector3(1, 0.06, 1)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cur.add_child(mi)
+	return mi
+
+# ------------------------------------------------------------------- Skyhook Dock: the cargo winch
+## The cargo winch (PropModels "dock_winch") on the dock's east side, over its plinth block (Stage.DOCK_WINCH_PLAT), on a
+## turntable: it slews round, and a long brass jib from its own short one carries its loaded cargo net (cut off the
+## model at load) round the net's arc (Stage.net_angle). Parked, the jib points out over the dock's +X edge and the net
+## hangs high; hit, it slews round to the arc's start, the net drops to body height and its path lights up on the deck
+## (orange stripes running the way it will swing), then it swings round (its shadow under it) and is winched back up and
+## parked. A ring round it on the deck while it's ready; a lamp on it: green ready, amber busy, red cooling down.
+const DK_WINCH_H := 2.6     # the winch model's height (m)
+const DK_JIB_Y := 4.6       # the jib's tip
+const DK_NET_LOW := 0.25    # the net's bottom while it swings (body height: it bowls people over) ...
+const DK_NET_HIGH := 2.6    # ... and parked / hoisted
+const DK_NET_SCALE := 2.0   # (the model's own net, made bigger: about the size of the sim's NET_HW)
+func _dock_winch(e: Dictionary) -> void:
+	var brass := _pbr("brass", "brass", 1.2, 0.85)
+	var iron := _plain("dk_iron", Color(0.3, 0.32, 0.36), 0.5, 0.5)
+	var rope := _plain("rope", Color(0.62, 0.5, 0.33), 0.0, 0.95)
+	var at := FighterView.sim_to_world(Stage.WINCH_AT[0], 0, Stage.WINCH_AT[1])
+	var r := float(Stage.NET_R) / 1000.0
+	# the turntable
+	_cyl(0.95, 1.0, 0.12, at + Vector3(0, 0.06, 0), brass, Vector3.ZERO, 32)
+	dk_slew = Node3D.new()
+	dk_slew.position = at
+	cur.add_child(dk_slew)
+	var jib_root := Vector3(0.55, DK_WINCH_H * 0.92, 0)
+	dk_net = Node3D.new()
+	dk_slew.add_child(dk_net)
+	var have_net := false
+	if PropModels.has("dock_winch"):
+		var m := PropModels.fit("dock_winch", Vector3(0, DK_WINCH_H, 0))
+		dk_slew.add_child(m)
+		have_net = _dk_cut_net(m)
+	if not have_net:
+		# (no model, or it couldn't be cut: a code-built net of crates)
+		var crate := _pbr("crate", "deck", 0.9, 0.0, Color(0.85, 0.66, 0.45))
+		for k in 3:
+			_dk_box(dk_net, Vector3(0.7, 0.6, 0.7), Vector3((k - 1) * 0.35, -1.0 - (k % 2) * 0.45, 0), crate, Vector3(0, k * 0.7, 0))
+		var nm := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.85; sm.height = 1.7
+		nm.mesh = sm
+		var net_mat := _plain("dk_net", Color(0.7, 0.56, 0.34, 0.55), 0.0, 0.9)
+		net_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		nm.material_override = net_mat
+		nm.position = Vector3(0, -0.85, 0)
+		dk_net.add_child(nm)
+		dk_net_h = 1.7
+	# the long jib: two brass rails with struts, out from the winch's own short jib to the net's radius
+	var tip := Vector3(r, DK_JIB_Y, 0)
+	for side in [-1.0, 1.0]:
+		_dk_seg(dk_slew, jib_root + Vector3(0, 0, side * 0.14), tip + Vector3(0, 0, side * 0.1), 0.06, brass)
+	_dk_seg(dk_slew, jib_root + Vector3(0, -0.3, 0), tip + Vector3(0, -0.12, 0), 0.05, iron)
+	for k in 7:
+		var u := (k + 0.5) / 7.0
+		var p := jib_root.lerp(tip, u)
+		_dk_seg(dk_slew, p + Vector3(0, -0.3 * (1.0 - u), -0.13), p + Vector3(0, 0.0, 0.13), 0.025, iron)
+	_cyl(0.16, 0.16, 0.3, tip, iron, Vector3(PI / 2, 0, 0), 12, dk_slew)   # the pulley
+	dk_rope = _dk_seg(dk_slew, tip, tip - Vector3(0, 1, 0), 0.035, rope)
+	# the net's path on the deck: a strip round its arc, with stripes running the way it will swing
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+uniform vec4 col : source_color = vec4(0.95, 0.12, 0.05, 1.0);
+uniform float a = 0.0;
+uniform float t = 0.0;
+uniform float dir = 1.0;
+void fragment() {
+	float edge = smoothstep(0.0, 0.06, UV.y) * smoothstep(1.0, 0.94, UV.y);
+	float s = step(0.5, fract(UV.x * 14.0 - t * dir * 1.6 + abs(UV.y - 0.5) * 0.8 * dir));
+	ALBEDO = mix(col.rgb, vec3(1.0, 0.85, 0.2), s * 0.75);
+	ALPHA = a * (0.55 + 0.4 * s) * edge + a * 0.95 * (1.0 - edge);
+}"""
+	dk_arc_mat = ShaderMaterial.new()
+	dk_arc_mat.shader = sh
+	dk_arc_mat.set_meta("painted", true)
+	dk_arc = _dk_sector(at + Vector3(0, 0.035, 0), (Stage.NET_R - Stage.NET_HW) / 1000.0, (Stage.NET_R + Stage.NET_HW) / 1000.0, Stage.NET_A0, Stage.NET_A1, dk_arc_mat)
+	dk_arc.visible = false
+	# the net's shadow while it swings
+	dk_shadow = MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(2.2, 2.2)
+	dk_shadow.mesh = pm
+	var shm := StandardMaterial3D.new()
+	var g := Gradient.new(); g.set_color(0, Color(0, 0, 0, 0.55)); g.set_color(1, Color(0, 0, 0, 0))
+	var gt := GradientTexture2D.new(); gt.gradient = g; gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5); gt.fill_to = Vector2(1.0, 0.5)
+	shm.albedo_texture = gt
+	shm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shm.set_meta("painted", true)
+	dk_shadow.material_override = shm
+	dk_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dk_shadow.visible = false
+	cur.add_child(dk_shadow)
+	# ready: a green ring round it; its lamp
+	dk_ring = _dk_ring(float(int(e.get("r", 900))) / 1000.0 + 0.55, 0.14, _dk_glow(Color(0.35, 1.0, 0.45), 2.0, 0.7))
+	dk_ring.position = at + Vector3(0, 0.03, 0)
+	dk_lamp = _dk_glow(Color(0.3, 1.0, 0.4), 2.5, 1.0)
+	var lamp := MeshInstance3D.new()
+	var lm := SphereMesh.new()
+	lm.radius = 0.14; lm.height = 0.28
+	lamp.mesh = lm
+	lamp.material_override = dk_lamp
+	lamp.position = at + Vector3(-0.75, 1.5, 0.75)
+	cur.add_child(lamp)
+	_cyl(0.04, 0.05, 1.4, at + Vector3(-0.75, 0.7, 0.75), brass, Vector3.ZERO, 8)
+	dk_lamp_light = OmniLight3D.new()
+	dk_lamp_light.light_color = Color(0.3, 1.0, 0.4)
+	dk_lamp_light.light_energy = 0.8
+	dk_lamp_light.omni_range = 3.5
+	dk_lamp_light.position = lamp.position + Vector3(0, 0.3, 0)
+	cur.add_child(dk_lamp_light)
+	dk_slew.rotation.y = _dk_yaw(dk_ang)
+
+## A box under `parent` (local coordinates).
+func _dk_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = size
+	mi.mesh = b
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+## The world yaw that turns the winch's +X (its jib) toward FX angle a (0 = sim +Z, 1024 = sim +X).
+func _dk_yaw(a: float) -> float:
+	return PI / 2 - a * TAU / 4096.0
+
+## Cut the winch model's own loaded net off it (its triangles out past the drum on the jib's side and below the hook)
+## and hang them from dk_net instead (their top at its origin, made DK_NET_SCALE bigger). False if it can't.
+func _dk_cut_net(m: Node3D) -> bool:
+	var ms: Array = []
+	PropModels.meshes(m, ms)
+	if ms.size() != 1: return false
+	var mi: MeshInstance3D = ms[0]
+	var mesh: Mesh = mi.mesh
+	if mesh == null or mesh.get_surface_count() != 1: return false
+	var xf := Transform3D.IDENTITY   # mesh -> the fitted model's root
+	var n: Node = mi
+	while n != null and n != m:
+		if n is Node3D: xf = (n as Node3D).transform * xf
+		n = n.get_parent()
+	var arr := mesh.surface_get_arrays(0)
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	if idx.is_empty():
+		idx.resize(v.size())
+		for i in v.size(): idx[i] = i
+	var lo := Vector3(INF, INF, INF)
+	var hi := -lo
+	for p in v:
+		var q := xf * p
+		lo = lo.min(q); hi = hi.max(q)
+	var keep := PackedInt32Array()
+	var cut := PackedInt32Array()
+	var nlo := Vector3(INF, INF, INF)
+	var nhi := -nlo
+	for k in range(0, idx.size() - 2, 3):
+		var c := xf * ((v[idx[k]] + v[idx[k + 1]] + v[idx[k + 2]]) / 3.0)
+		var fx := (c.x - lo.x) / maxf(hi.x - lo.x, 0.0001)
+		var fy := (c.y - lo.y) / maxf(hi.y - lo.y, 0.0001)
+		if fx > 0.66 and fy < 0.6:
+			cut.append(idx[k]); cut.append(idx[k + 1]); cut.append(idx[k + 2])
+			for j in 3:
+				var q := xf * v[idx[k + j]]
+				nlo = nlo.min(q); nhi = nhi.max(q)
+		else:
+			keep.append(idx[k]); keep.append(idx[k + 1]); keep.append(idx[k + 2])
+	if keep.is_empty() or cut.size() < 300: return false
+	var mat := mesh.surface_get_material(0)
+	var parts: Array = []
+	for part in [keep, cut]:
+		var a2 := arr.duplicate()
+		a2[Mesh.ARRAY_INDEX] = part
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
+		am.surface_set_material(0, mat)
+		parts.append(am)
+	mi.mesh = parts[0]
+	var top := Vector3((nlo.x + nhi.x) / 2, nhi.y, (nlo.z + nhi.z) / 2)
+	var nm := MeshInstance3D.new()
+	nm.mesh = parts[1]
+	nm.transform = Transform3D(Basis.IDENTITY, -top) * xf
+	dk_net.add_child(nm)
+	dk_net.scale = Vector3.ONE * DK_NET_SCALE
+	dk_net_h = (nhi.y - nlo.y) * DK_NET_SCALE
+	return true
+
+## (2026-11-28, the Foundry's ladle, the Square's bell, the Depot's cart) Split a made model (one mesh, one surface):
+## the triangles `pick` takes (called with their middle's place in the model's box: fractions 0..1 on x, y, z, in the
+## fitted model's space) go to a new MeshInstance3D, the rest stay. Returns [] if it can't (or too few go), else
+## [the new MeshInstance3D (not added anywhere; its transform is the mesh's place in `m`), lo, hi (the part's box in
+## `m`'s space)].
+func _split_model(m: Node3D, pick: Callable, min_tris := 40) -> Array:
+	var ms: Array = []
+	PropModels.meshes(m, ms)
+	if ms.size() != 1: return []
+	var mi: MeshInstance3D = ms[0]
+	var mesh: Mesh = mi.mesh
+	if mesh == null or mesh.get_surface_count() != 1: return []
+	var xf := Transform3D.IDENTITY   # mesh -> the fitted model's root
+	var n: Node = mi
+	while n != null and n != m:
+		if n is Node3D: xf = (n as Node3D).transform * xf
+		n = n.get_parent()
+	var arr := mesh.surface_get_arrays(0)
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	if idx.is_empty():
+		idx.resize(v.size())
+		for i in v.size(): idx[i] = i
+	var lo := Vector3(INF, INF, INF)
+	var hi := -lo
+	for p in v:
+		var q := xf * p
+		lo = lo.min(q); hi = hi.max(q)
+	var size := (hi - lo).max(Vector3(0.0001, 0.0001, 0.0001))
+	var keep := PackedInt32Array()
+	var cut := PackedInt32Array()
+	var clo := Vector3(INF, INF, INF)
+	var chi := -clo
+	for k in range(0, idx.size() - 2, 3):
+		var c := xf * ((v[idx[k]] + v[idx[k + 1]] + v[idx[k + 2]]) / 3.0)
+		if pick.call((c - lo) / size):
+			cut.append(idx[k]); cut.append(idx[k + 1]); cut.append(idx[k + 2])
+			for j in 3:
+				var q := xf * v[idx[k + j]]
+				clo = clo.min(q); chi = chi.max(q)
+		else:
+			keep.append(idx[k]); keep.append(idx[k + 1]); keep.append(idx[k + 2])
+	if keep.is_empty() or cut.size() < min_tris * 3: return []
+	var mat := mesh.surface_get_material(0)
+	var parts: Array = []
+	for part in [keep, cut]:
+		var a2 := arr.duplicate()
+		a2[Mesh.ARRAY_INDEX] = part
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
+		am.surface_set_material(0, mat)
+		parts.append(am)
+	mi.mesh = parts[0]
+	var out := MeshInstance3D.new()
+	out.mesh = parts[1]
+	out.transform = xf
+	return [out, clo, chi]
+
+## (2026-11-28) A warning stripe material for a strip on the floor: red with yellow stripes running along UV.x (the way
+## the danger comes: `dir`), its edges solid; "a" its strength (0 hides it). Unshaded, never in shadow.
+func _stripe_mat() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+uniform vec4 col : source_color = vec4(0.95, 0.12, 0.05, 1.0);
+uniform float a = 0.0;
+uniform float t = 0.0;
+uniform float dir = 1.0;
+uniform float reps = 10.0;
+void fragment() {
+	float edge = smoothstep(0.0, 0.08, UV.y) * smoothstep(1.0, 0.92, UV.y);
+	float s = step(0.5, fract(UV.x * reps - t * dir * 1.6 + abs(UV.y - 0.5) * 0.8 * dir));
+	ALBEDO = mix(col.rgb, vec3(1.0, 0.85, 0.2), s * 0.75);
+	ALPHA = clamp(a * (0.8 + 0.2 * s) * edge + a * (1.0 - edge), 0.0, 1.0);
+}"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_meta("painted", true)
+	return m
+
+## (2026-11-28) A flat rectangle lying on the floor (its UV.x along world x when `along_x`, else along z), under `cur`.
+func _flat_rect(at: Vector3, size_x: float, size_z: float, mat: Material, along_x := true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(size_x, size_z) if along_x else Vector2(size_z, size_x)
+	mi.mesh = pm
+	mi.material_override = mat
+	mi.position = at
+	if not along_x: mi.rotation.y = PI / 2
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(cur if cur != null else self).add_child(mi)
+	return mi
+
+## A flat strip round an arc on the floor: centre `at`, radii r0..r1 (m), from FX angle a0 to a1; UV.x runs along it
+## (0 at a0), UV.y across it.
+func _dk_sector(at: Vector3, r0: float, r1: float, a0: int, a1: int, mat: Material) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 40
+	for k in n:
+		var u0 := float(k) / n
+		var u1 := float(k + 1) / n
+		var b0 := lerpf(a0, a1, u0) * TAU / 4096.0
+		var b1 := lerpf(a0, a1, u1) * TAU / 4096.0
+		var p := [Vector3(sin(b0) * r0, 0, -cos(b0) * r0), Vector3(sin(b0) * r1, 0, -cos(b0) * r1),
+			Vector3(sin(b1) * r1, 0, -cos(b1) * r1), Vector3(sin(b1) * r0, 0, -cos(b1) * r0)]
+		var uv := [Vector2(u0, 0), Vector2(u0, 1), Vector2(u1, 1), Vector2(u1, 0)]
+		for j in [0, 1, 2, 0, 2, 3]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(uv[j])
+			st.add_vertex(p[j])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.position = at
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cur.add_child(mi)
+	return mi
+
+## The winch each frame: the jib slews (smoothly while parking and getting ready; with the sim while swinging), the net
+## drops and rises, its path shows while it's coming, its shadow while it swings, the lamp and the ready ring.
+func _dk_update_winch(s: SimState, delta: float) -> void:
+	if dk_slew == null: return
+	var ws := Stage.winch_state(s)
+	var ago := Stage.winch_ago(s)
+	var d := Stage.winch_dir(s)
+	var start := float(Stage.NET_A0 if d > 0 else Stage.NET_A1)
+	var end := float(Stage.NET_A1 if d > 0 else Stage.NET_A0)
+	var want := 1024.0
+	var drop := 0.0
+	match ws:
+		1:
+			want = start
+			drop = clampf((ago - 18) / 30.0, 0.0, 1.0)
+		2:
+			want = float(Stage.net_angle(s))
+			drop = 1.0
+		3:
+			want = end
+			drop = 1.0 - clampf(float(ago - Stage.WINCH_WARN - Stage.WINCH_SWING) / Stage.WINCH_HOIST, 0.0, 1.0)
+	if ws == 2: dk_ang = want
+	else: dk_ang = move_toward(dk_ang, want, delta * 3600.0)
+	dk_drop = move_toward(dk_drop, drop, delta * 3.0) if ws != 2 else 1.0
+	dk_slew.rotation.y = _dk_yaw(dk_ang)
+	var r := float(Stage.NET_R) / 1000.0
+	var bottom := lerpf(DK_NET_HIGH, DK_NET_LOW, dk_drop)
+	var ntop := bottom + dk_net_h
+	dk_net.position = Vector3(r, ntop, 0)
+	dk_net.rotation.x = (0.22 * d if ws == 2 else 0.0) + sin(phase_t * 2.1) * 0.03   # (trailing behind as it swings)
+	var tip_y := DK_JIB_Y - 0.15
+	var len := maxf(tip_y - ntop, 0.05)
+	dk_rope.position = Vector3(r, ntop + len / 2, 0)
+	dk_rope.scale = Vector3(1, len, 1)
+	# its path: pulsing while it's coming, fading out as it swings
+	dk_arc.visible = ws == 1 or ws == 2
+	if dk_arc.visible:
+		var al := (0.55 + 0.35 * sin(phase_t * 14.0)) if ws == 1 else 0.6 * (1.0 - float(ago - Stage.WINCH_WARN) / Stage.WINCH_SWING)
+		dk_arc_mat.set_shader_parameter("a", al)
+		dk_arc_mat.set_shader_parameter("t", phase_t)
+		dk_arc_mat.set_shader_parameter("dir", float(d))
+	dk_shadow.visible = ws == 2 or (ws == 1 and dk_drop > 0.5)
+	if dk_shadow.visible:
+		var b := dk_ang * TAU / 4096.0
+		dk_shadow.position = dk_slew.position + Vector3(sin(b) * r, 0.04, -cos(b) * r)
+	var ready := ws == 0 and Sim.obj_field(s, Stage.DOCK_WINCH, D.O_TIMER) == 0
+	dk_ring.visible = ready
+	var c := Color(0.3, 1.0, 0.4) if ready else (Color(1.0, 0.7, 0.2) if ws != 0 else Color(1.0, 0.25, 0.2))
+	dk_lamp.albedo_color = c
+	dk_lamp.emission = c
+	dk_lamp_light.light_color = c
+
+# ------------------------------------------------------------------- Skyhook Dock: the zip line
+## The zip line: a brass post on the gondola's roof holding a pulley where the cable starts ("a"), the cable down across
+## the dock to a ring on the near mooring mast (just past "b", where riders drop off); and a pulley with a bar for each
+## seat, shown over a rider's hands.
+func _dock_zip(e: Dictionary) -> void:
+	dk_zip_e = e
+	var brass := _pbr("brass", "brass", 1.2, 0.85)
+	var iron := _plain("dk_iron", Color(0.3, 0.32, 0.36), 0.5, 0.5)
+	var rope := _plain("dk_cable", Color(0.55, 0.47, 0.36), 0.3, 0.6)
+	var a: Array = e["a"]
+	var bb: Array = e["b"]
+	var A := FighterView.sim_to_world(a[0], a[1], a[2])
+	var B := FighterView.sim_to_world(bb[0], bb[1], bb[2])
+	var dir := (B - A).normalized()
+	var hdir := Vector3(dir.x, 0, dir.z).normalized()
+	var g: Array = Stage.LAYOUTS[Stage.PH_DOCK]["plats"][Stage.DOCK_GONDOLA_PLAT]
+	var roof: float = g[4] / 1000.0
+	var post_at := A - hdir * 0.45
+	_cyl(0.07, 0.09, A.y - roof + 0.25, Vector3(post_at.x, (A.y + roof + 0.25) / 2, post_at.z), brass, Vector3.ZERO, 10)
+	_dk_box(cur, Vector3(0.08, 0.08, 0.5), (A + post_at) / 2 + Vector3(0, 0.12, 0), iron, Vector3(0, atan2(hdir.x, hdir.z), 0))
+	dk_zip_wheel = Node3D.new()
+	dk_zip_wheel.position = A + Vector3(0, 0.05, 0)
+	dk_zip_wheel.rotation.y = atan2(hdir.x, hdir.z) + PI / 2
+	cur.add_child(dk_zip_wheel)
+	var wheel := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.12; tor.outer_radius = 0.2
+	wheel.mesh = tor
+	wheel.material_override = iron
+	wheel.rotation.z = PI / 2
+	dk_zip_wheel.add_child(wheel)
+	# the cable, on to a ring round the near mast
+	var mast := Vector3.ZERO
+	var best := INF
+	for pl in Stage.LAYOUTS[Stage.PH_DOCK]["poles"]:
+		var mp := FighterView.sim_to_world(pl[0], 0, pl[1])
+		var dd := Vector2(mp.x - B.x, mp.z - B.z).length()
+		if dd < best: best = dd; mast = mp
+	var reach := Vector2(mast.x - B.x, mast.z - B.z).length() - Sim.POLE_R / 1000.0
+	var anchor := B + dir * (maxf(reach, 0.0) / maxf(Vector2(dir.x, dir.z).length(), 0.01))
+	_dk_seg(cur, A, anchor, 0.03, rope)
+	var ring := MeshInstance3D.new()
+	var rt := TorusMesh.new()
+	rt.inner_radius = Sim.POLE_R / 1000.0 + 0.02; rt.outer_radius = Sim.POLE_R / 1000.0 + 0.1
+	ring.mesh = rt
+	ring.material_override = brass
+	ring.position = Vector3(mast.x, anchor.y, mast.z)
+	cur.add_child(ring)
+	# the riders' pulleys
+	for k in D.MAX_PLAYERS:
+		var t := Node3D.new()
+		t.visible = false
+		add_child(t)
+		var wm := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.06; tm.outer_radius = 0.11
+		wm.mesh = tm
+		wm.material_override = iron
+		wm.rotation = Vector3(0, atan2(hdir.x, hdir.z) + PI / 2, PI / 2)
+		t.add_child(wm)
+		_dk_seg(t, Vector3(0, -0.02, 0), Vector3(0, -0.35, 0), 0.02, rope)
+		var bar := _dk_seg(t, Vector3(-0.28, -0.38, 0), Vector3(0.28, -0.38, 0), 0.035, brass)
+		bar.rotation.y = atan2(hdir.x, hdir.z)
+		dk_trolleys.append(t)
+
+func _dk_update_zip(s: SimState) -> void:
+	var L := Sim.obj_field(s, Stage.DOCK_ZIP, D.O_A)
+	var any := false
+	for k in dk_trolleys.size():
+		var t: Node3D = dk_trolleys[k]
+		var on: bool = (s.stage_phase == Stage.PH_DOCK or s.stage_phase == Stage.PH_WARN) and k < s.fighters.size() \
+				and s.fighters[k][D.F_ACTIVE] == 1 and s.fighters[k][D.F_STATE] == D.S_ZIP and s.fighters[k][D.F_POLE] == Stage.DOCK_ZIP
+		t.visible = on
+		if on:
+			any = true
+			var q := Sim.zip_point(dk_zip_e, L, s.fighters[k][D.F_PANG])
+			t.position = FighterView.sim_to_world(q[0], q[1], q[2]) + Vector3(0, 0.1, 0)
+	if dk_zip_wheel != null and any: dk_zip_wheel.rotation.x += 0.4
 
 # -------------------------------------------------------------------
 # Platforms from the sim layout: solid blocks look like crate stacks, walkways like gantries.
@@ -747,6 +1276,9 @@ func update_phase(s: SimState, delta: float) -> void:
 			for pod in deck.get_children():
 				var prop := pod.get_node_or_null("prop")
 				if prop != null: prop.rotation.z += delta * 14.0
+	if dock_toys:
+		_dk_update_winch(s, delta)
+		_dk_update_zip(s)
 
 ## Camera shake amount for the current phase (metres).
 func shake(s: SimState) -> float:

@@ -3,8 +3,30 @@
 ## it and animates the icicles (Stage.icicle_state / icicle_spots): three rings (five in the blizzard), then the icicles
 ## dropping from high above. The courtyard floor is sheet ice (Stage.on_ice): glossy and reflective.
 ## Reuses the Skyhook's lamp posts, crates, walkways and hatches and the Clocktower's stone texture.
+## (2026-11-28) Icy lamp models on the poles; the snowball cannon by the courtyard's south edge (_snow_cannon;
+## Stage.cannon_state).
 class_name StageFrost
 extends StageClock
+
+# The snowball cannon (2026-11-28; Stage.cannon_state): sc_* (names no other class uses).
+var sc_turn: Node3D             # turns with the barrel (the model on its turntable)
+var sc_gun: Node3D              # (the model: kicks back as it fires)
+var sc_aim: Node3D              # the aim line's pivot (on the ice)
+var sc_line: MeshInstance3D     # the aim line: from the muzzle to the snowballs' reach
+var sc_line_mat: ShaderMaterial
+var sc_balls: Array = []        # a MeshInstance3D per snowball
+var sc_splats: Array = []       # a CPUParticles3D per snowball (its splat)
+var sc_puff: CPUParticles3D     # snow blown out of the muzzle as it fires
+var sc_ready: MeshInstance3D    # round it while it can be hit
+var sc_last_pos: Array = []     # where each snowball was last drawn (its splat goes there)
+var sc_spent := 0               # the spent bits last drawn (a new bit: a splat)
+var sc_fired := 0               # the snowballs already puffed out this volley
+var sc_vol := -1                # the volley those are for (its hit's frame)
+
+const FL_H := 6.0               # the frost lamp model on the poles (an 8.2 m post stretched it)
+const FL_R := 0.2
+const SC_H := 1.3               # the cannon model's height (m), on its turntable
+const SC_DECK := 0.14           # the turntable's top
 
 var rings: Array = []      # [MeshInstance3D ring, StandardMaterial3D]
 var icicles: Array = []    # MeshInstance3D cones
@@ -23,14 +45,173 @@ func build() -> void:
 	fall.visible = false
 	deck.visible = false
 	_courtyard(half)
-	_poles(lay["poles"])
-	_frost_blocks(lay["plats"])
+	_poles(lay["poles"], "frost_lamp", FL_H, FL_R)   # (2026-11-28: the observatory's own icy lamps)
+	_frost_blocks(lay["plats"].slice(0, Stage.FROST_CANNON_PLAT))   # (the cannon's block: the model, below)
 	_hatches(lay.get("hatches", []))
 	_observatory(half)
 	_mountains(half)
 	_icicle_markers()
 	_snowfall(half)
+	_snow_cannon()
 	cur = self
+
+# ------------------------------------------------------------------- the snowball cannon (2026-11-28)
+## The cannon (PropModels "frost_cannon": a hand-cranked snow cannon on runners, its muzzle down -Z) on a round wooden
+## turntable over its block (Stage.FROST_CANNON_PLAT), turning with the barrel (Stage.cannon_yaw); its aim line on the ice
+## (red and yellow stripes from the muzzle to the snowballs' reach) while it aims, flashing once it holds; the snowballs
+## flying down the line, a puff at the muzzle as each one goes, a splat where each one stops; a green ring round it while
+## it can be hit.
+func _snow_cannon() -> void:
+	var p: Array = Stage.LAYOUTS[Stage.PH_FROST]["plats"][Stage.FROST_CANNON_PLAT]
+	var at := FighterView.sim_to_world(Stage.CANNON_AT[0], 0, Stage.CANNON_AT[1])
+	var w: float = (p[1] - p[0]) / 1000.0
+	var wood := _plain("sc_wood", Color(0.52, 0.34, 0.2), 0.0, 0.85)
+	var iron := _plain("sc_iron", Color(0.3, 0.34, 0.4), 0.6, 0.5)
+	var snow_m := _plain("frost_snow", Color(0.92, 0.95, 0.98), 0.0, 0.85)
+	_cyl(w * 0.62, w * 0.68, SC_DECK, at + Vector3(0, SC_DECK / 2, 0), wood, Vector3.ZERO, 28)
+	var rim := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = w * 0.6; tor.outer_radius = w * 0.72; tor.rings = 36
+	rim.mesh = tor
+	rim.material_override = iron
+	rim.scale = Vector3(1, 0.4, 1)
+	rim.position = at + Vector3(0, SC_DECK - 0.02, 0)
+	cur.add_child(rim)
+	for k in 7:   # snow heaped round its foot
+		var a := k * TAU / 7.0 + 0.3
+		var heap := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.32; sm.height = 0.64; sm.radial_segments = 10; sm.rings = 5
+		heap.mesh = sm
+		heap.material_override = snow_m
+		heap.scale = Vector3(1.0, 0.35, 0.8)
+		heap.position = at + Vector3(sin(a) * w * 0.74, 0.03, cos(a) * w * 0.74)
+		cur.add_child(heap)
+	sc_turn = Node3D.new()
+	sc_turn.position = at + Vector3(0, SC_DECK, 0)
+	cur.add_child(sc_turn)
+	sc_gun = Node3D.new()
+	sc_turn.add_child(sc_gun)
+	if PropModels.has("frost_cannon"):
+		sc_gun.add_child(PropModels.fit("frost_cannon", Vector3(0, SC_H, 0)))
+	else:
+		var blue := _plain("sc_blue", Color(0.2, 0.45, 0.9), 0.2, 0.5)
+		_cyl(0.32, 0.36, 1.3, Vector3(0, 0.7, -0.2), blue, Vector3(PI / 2, 0, 0), 20, sc_gun)
+		_cyl(0.4, 0.25, 0.5, Vector3(0, 1.15, 0.2), blue, Vector3.ZERO, 16, sc_gun)
+	# the aim line on the ice (a pivot turning with the barrel; the line runs out along its -Z)
+	var ln := Stage.SNOW_SPEED * Stage.SNOW_FLIGHT / 1000.0
+	var lw := 2.0 * (Stage.SNOW_R + 300) / 1000.0
+	sc_aim = Node3D.new()
+	sc_aim.position = at + Vector3(0, 0.032, 0)
+	cur.add_child(sc_aim)
+	sc_line_mat = _stripe_mat()
+	sc_line_mat.set_shader_parameter("col", Color(0.95, 0.2, 0.15, 1.0))
+	sc_line_mat.set_shader_parameter("reps", ln * 1.1)
+	var keep := cur
+	cur = sc_aim
+	sc_line = _flat_rect(Vector3(0, 0, -(Stage.SNOW_MUZZLE / 1000.0 + ln / 2.0)), lw, ln, sc_line_mat, false)
+	cur = keep
+	sc_line.visible = false
+	# the snowballs and their splats
+	var ball_m := _plain("sc_ball", Color(0.96, 0.98, 1.0), 0.0, 0.7, Color(0.75, 0.85, 1.0), 0.25)
+	for k in Stage.CANNON_SHOTS:
+		var b := MeshInstance3D.new()
+		var bs := SphereMesh.new()
+		bs.radius = Stage.SNOW_R / 1000.0 * 1.25; bs.height = Stage.SNOW_R / 400.0; bs.radial_segments = 14; bs.rings = 7   # (a little big: they read on the ice)
+		b.mesh = bs
+		b.material_override = ball_m
+		b.visible = false
+		cur.add_child(b)
+		sc_balls.append(b)
+		sc_last_pos.append(Vector3.ZERO)
+		var sp := _snow_burst(18, 0.55, 2.6)
+		cur.add_child(sp)
+		sc_splats.append(sp)
+	sc_puff = _snow_burst(22, 0.5, 2.0)
+	sc_puff.direction = Vector3(0, 0.3, -1)
+	sc_puff.spread = 25.0
+	sc_turn.add_child(sc_puff)
+	sc_ready = _dk_ring(w * 0.72 + 0.45, 0.12, _dk_glow(Color(0.35, 1.0, 0.45), 2.0, 0.7))
+	sc_ready.position = at + Vector3(0, 0.03, 0)
+
+## A one-shot puff of snow (restart() to fire it).
+func _snow_burst(amount: int, life: float, speed: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.one_shot = true
+	p.explosiveness = 0.9
+	p.emitting = false
+	p.local_coords = false
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 75.0
+	p.initial_velocity_min = speed * 0.4
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0, -6.0, 0)
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.2
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.16, 0.16)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1, 1, 1, 0.9)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.set_meta("painted", true)
+	qm.material = m
+	p.mesh = qm
+	return p
+
+## The cannon each frame: turned with the sim's barrel; its aim line while it aims (stripes running out along it, faster
+## and brighter once it holds) and faintly while it fires; each snowball where the sim has it, a puff as it leaves the
+## muzzle and a splat where it stops; a little kick at each shot; the ready ring.
+func _sc_update(s: SimState) -> void:
+	if sc_turn == null: return
+	var st := Stage.cannon_state(s)
+	var a := Stage.cannon_ago(s)
+	var yaw := Stage.cannon_yaw(s)
+	var wy := -yaw * TAU / 4096.0
+	sc_turn.rotation.y = wy
+	sc_aim.rotation.y = wy
+	var vol := s.frame - a if a >= 0 else -1
+	if vol != sc_vol:
+		sc_vol = vol
+		sc_fired = 0
+		sc_spent = 0
+	var last_shot := Stage.CANNON_AIM + (Stage.CANNON_SHOTS - 1) * Stage.CANNON_GAP
+	sc_line.visible = st == 1 or (st == 2 and a <= last_shot + 6)
+	if sc_line.visible:
+		var hold := st == 1 and a >= Stage.CANNON_TRACK
+		var aa := 0.3
+		if st == 1: aa = (0.75 + 0.25 * sin(phase_t * 30.0)) if hold else (0.5 + 0.2 * sin(phase_t * 12.0))
+		sc_line_mat.set_shader_parameter("a", aa)
+		sc_line_mat.set_shader_parameter("t", phase_t * (2.0 if hold else 1.0))
+		sc_line_mat.set_shader_parameter("dir", 1.0)
+	var kick := 0.0
+	if st == 2 and a <= last_shot + 8:
+		var since := (a - Stage.CANNON_AIM) % Stage.CANNON_GAP
+		if since < 8 and a - Stage.CANNON_AIM < Stage.CANNON_SHOTS * Stage.CANNON_GAP: kick = 1.0 - since / 8.0
+	sc_gun.position = Vector3(0, 0, 0.18 * kick)
+	var at := FighterView.sim_to_world(Stage.CANNON_AT[0], Stage.SNOW_Y, Stage.CANNON_AT[1])
+	var fwd := Vector3(sin(yaw * TAU / 4096.0), 0, -cos(yaw * TAU / 4096.0))
+	for k in Stage.CANNON_SHOTS:
+		var b: MeshInstance3D = sc_balls[k]
+		var d := Stage.snow_d(k, a) if st == 2 else -1
+		var spent := Stage.snow_spent(s, k) and st == 2
+		b.visible = d >= 0 and not spent
+		if b.visible:
+			b.position = at + fwd * (d / 1000.0)
+			sc_last_pos[k] = b.position
+			if (sc_fired >> k) & 1 == 0:
+				sc_fired |= 1 << k
+				sc_puff.position = Vector3(0, Stage.SNOW_Y / 1000.0 - SC_DECK, -Stage.SNOW_MUZZLE / 1000.0 + 0.2)
+				sc_puff.restart()
+		if spent and (sc_spent >> k) & 1 == 0:
+			sc_spent |= 1 << k
+			var sp: CPUParticles3D = sc_splats[k]
+			sp.position = sc_last_pos[k] if sc_last_pos[k] != Vector3.ZERO else at + fwd * (Stage.SNOW_MUZZLE / 1000.0)
+			sp.restart()
+	sc_ready.visible = st == 0 and Sim.obj_field(s, Stage.FROST_CANNON, D.O_TIMER) == 0 and not Stage.cannon_locked(s)
 
 func _cold_environment() -> void:
 	var env := WorldEnvironment.new()
@@ -351,6 +532,7 @@ func update_phase(s: SimState, delta: float) -> void:
 		if ic.visible:
 			var u := clampf(float(t - (Stage.ICICLE_HIT_AT - 24)) / 24.0, 0.0, 1.0)
 			ic.position = p + Vector3(0, lerpf(16.0, 1.2, u * u), 0)
+	_sc_update(s)
 
 func shake(s: SimState) -> float:
 	if Stage.gust_state(s) == 2: return 0.03   # the wind buffeting

@@ -52,6 +52,9 @@ var remix: int          # 1: Arcade Remix: the Gauntlet has more soldiers, the S
 var party: int          # Versus party mode on top of the KO race (Sim.PARTY_*, Sim.set_party): 0 none, 1 Stone Keeper, 2 King of the Hill, 3 Bomb Tag
 var pts: PackedInt32Array   # party mode points per seat this round, in 1/60ths (Sim.party_points)
 var pst: PackedInt32Array   # party mode state (Sim.PST_*): the hill's spot and timer / the bomb's holder, fuse, pass cooldown, blasts
+# Interactive stage objects (switches, breakable bridges, launch pads, zip lines): D.O_SIZE ints each, matched by index
+# to the current phase layout's "objs" list (Sim._place_objs). Empty on every stage without any.
+var objs: PackedInt32Array
 
 ## A fresh state (the defaults). clone() makes its copies with _bare set, skipping all of this (it sets every
 ## field itself): building a SimState is a large part of a clone's cost, and rollback clones every tick.
@@ -126,6 +129,7 @@ func clone(into: SimState = null) -> SimState:
 	s.party = party
 	s.pts = pts.duplicate()
 	s.pst = pst.duplicate()
+	s.objs = objs.duplicate()
 	return s
 
 ## Cheap rolling checksum used to detect desyncs between peers.
@@ -158,6 +162,8 @@ func checksum() -> int:
 		for v: int in g: h = ((h ^ (v & M)) * P) & M
 	for i: PackedInt32Array in items:
 		for v: int in i: h = ((h ^ (v & M)) * P) & M
+	# last, and nothing when empty: stages without objects keep their old checksums
+	for v: int in objs: h = ((h ^ (v & M)) * P) & M
 	return h
 
 static func _mix(h: int, v: int) -> int:

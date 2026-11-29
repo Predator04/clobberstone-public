@@ -22,6 +22,60 @@ const TUNE := {
 	"helm": {"yaw": -90.0},
 	"sunstatue": {"yaw": -90.0},
 	"telescope": {"yaw": -90.0},
+	# Rail Runner (view/stage_rail.gd): the train runs toward +X, so the cars lie along x, the engine's front toward +X
+	"rail_loco": {"long": "x", "yaw": 0.0},
+	"rail_tender": {"long": "x"},
+	"rail_boxcar": {"long": "x"},
+	"rail_lever": {"yaw": 0.0},
+	# Hollowmoor Manor (view/stage_manor.gd): fronts toward +Z (each is turned to face into the hall where it stands);
+	# the chandelier's candles glow a little of their own
+	"manor_bookcase": {"yaw": -90.0},
+	"manor_lever": {"yaw": -90.0},
+	"manor_armor": {"yaw": -90.0},
+	"manor_chandelier": {"lift": 0.35},
+	# Canopy Village (view/stage_canopy.gd): the hut's door (front) toward +Z, turned to face into the arena where it
+	# stands; the mushroom is round (no front)
+	"canopy_hut": {"yaw": 0.0},
+	"canopy_mushroom": {},
+	# Scrapjaw Yard (view/stage_scrap.gd): fronts toward +Z: the crane's boom (it slews to point it at the magnet), the
+	# crusher's striped mouth, the booth's control panel, the car's headlights (it lies along x)
+	"scrap_crane": {"yaw": 180.0},
+	"scrap_crusher": {"yaw": -90.0},
+	"scrap_controls": {"yaw": -90.0},
+	"scrap_junkcar": {"long": "x"},
+	# Tidewater Aquarium (view/stage_aqua.gd): fronts toward +Z: the tank's fish side, the clam's open mouth (its hinge
+	# behind), the valve's pressure gauge
+	"aqua_tank": {"yaw": -90.0},
+	"aqua_clam": {"yaw": -90.0},
+	"aqua_valve": {"yaw": 180.0},
+	# the old stages' upgrade (2026-11-28): Stormbreak Galleon (view/stage_galleon.gd): the wheel's face and the cabin's
+	# stern windows (its long side) toward +Z; the palm is round. Skyhook Dock (view/stage_skyhook.gd): the winch's jib
+	# along +X (it slews to point it at the net), the gondola lies along x, the mooring masts' brass toned up a little
+	"galleon_helm": {"yaw": 90.0},
+	"galleon_cabin": {"long": "x"},
+	"galleon_palm": {},
+	"dock_mast": {"lift": 0.25},
+	"dock_winch": {"yaw": 0.0},
+	"dock_gondola": {"long": "x"},
+	# the next three (2026-11-28): Gearworks Foundry (view/stage_foundry.gd): the pipes on the poles, the ladle (its spout
+	# toward +X: the view turns it to pour along its channel); Clocktower Square (view/stage_clock.gd): the lamps on the
+	# poles, the bell's frame across x (the bell's face toward +Z); Rivetworks Depot (view/stage_depot.gd): the signals
+	# on the poles, the cart along x (its track)
+	"foundry_pipe": {"lift": 0.15},
+	"foundry_ladle": {"yaw": 0.0},
+	"clock_lamp": {"lift": 0.2},
+	"clock_bell": {"long": "x"},
+	"depot_signal": {"lift": 0.1},
+	"depot_cart": {"long": "x"},
+	# the last three (2026-11-28): Sunscorch Ruins (view/stage_ruins.gd): the idol's sun face toward +Z (down its lane), the
+	# ball is round; Frostpeak Observatory (view/stage_frost.gd): the lamps on the poles, the snowball cannon's muzzle
+	# down -Z (its aim, like the cannon's); Clawtrap Arcade (view/stage_arcade.gd): the poles, the bumpers are round
+	"ruins_idol": {"yaw": -90.0},
+	"ruins_boulder": {},
+	"frost_lamp": {"lift": 0.15},
+	"frost_cannon": {"yaw": 180.0},
+	"arcade_pole": {"lift": 0.1},
+	"arcade_bumper": {"lift": 0.1},
 }
 ## The generator's metals are mirror-like, which reads dark brown wherever the sky isn't bright (indoors, under the
 ## Arcade's glass): like CartoonLook does for the stages' own metals, they're turned most of the way to paint.
@@ -76,6 +130,51 @@ static func column_reach(nm: String, radius: float) -> float:
 	var c: Array = _cache[nm]
 	var own: Vector3 = (c[3] as Vector3) - (c[2] as Vector3)
 	return maxf(own.x, own.z) * 0.5 * radius / maxf(float(c[4]), 0.0001)
+
+## Where a model's walkable top is, as a share of its fitted height (0 its foot, 1 its very top): the height band in its
+## top half holding the most up-facing vertices (a cabin's railed roof, a gondola's roof between its rope posts), for
+## fitting a model whose top is high ground in the sim. 1.0 when it can't tell.
+static var _deck_cache := {}
+static func deck_frac(nm: String) -> float:
+	if not has(nm): return 1.0
+	if _deck_cache.has(nm): return _deck_cache[nm]
+	var c: Array = _cache[nm]
+	var inst := (c[0] as PackedScene).instantiate() as Node3D
+	var rot: Basis = c[1]
+	var lo: Vector3 = c[2]
+	var hi: Vector3 = c[3]
+	var bins := PackedInt32Array()
+	bins.resize(40)
+	bins.fill(0)
+	var ms: Array = []
+	meshes(inst, ms)
+	for mi in ms:
+		var mesh: Mesh = (mi as MeshInstance3D).mesh
+		if mesh == null: continue
+		var xf := Transform3D.IDENTITY
+		var n: Node = mi
+		while n != null and n != inst:
+			if n is Node3D: xf = (n as Node3D).transform * xf
+			n = n.get_parent()
+		for si in mesh.get_surface_count():
+			var arr := mesh.surface_get_arrays(si)
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var ns = arr[Mesh.ARRAY_NORMAL]
+			if ns == null or (ns as PackedVector3Array).size() != vs.size(): continue
+			for k in vs.size():
+				var p: Vector3 = rot * (xf * vs[k])
+				var nn: Vector3 = (rot * (xf.basis * (ns as PackedVector3Array)[k])).normalized()
+				if nn.y < 0.85: continue
+				var v := (p.y - lo.y) / maxf(hi.y - lo.y, 0.0001)
+				if v < 0.5: continue
+				bins[mini(int(v * 40.0), 39)] += 1
+	inst.free()
+	var best := -1
+	for k in 40:
+		if best < 0 or bins[k] > bins[best]: best = k
+	var f := (best + 0.5) / 40.0 if best >= 0 and bins[best] > 0 else 1.0
+	_deck_cache[nm] = f
+	return f
 
 ## Every mesh under a made model (to fade a pole that hides the fight: GeometryInstance3D.transparency).
 static func meshes(n: Node, out: Array) -> void:

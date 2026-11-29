@@ -44,8 +44,16 @@ use it: swords, bombs, rocket hammers, magnets, storm blades and more. Collect a
 - **12 fighters**: six fast ones (Zazzy Voltz, Sir Snapdragon, Kit Kaboom, Marquis Ribbit, Luna Lark, Tempo) and six
   heavies (Bruno Boilerbelly, Mama Mammoth, Big Tiki, Captain Crabhammer, Grizzle Grumbs, Dozer), each with two
   specials and a Clobber Mode form with its own aura (lightning, dragonfire, gears, frost, steam and more).
-- **8 stages with live hazards**: Skyhook Dock, Gearworks Foundry, Clocktower Square, Rivetworks Depot, Stormbreak
-  Galleon, Sunscorch Ruins, Frostpeak Observatory and Clawtrap Arcade.
+- **13 stages with live hazards**: Skyhook Dock, Gearworks Foundry, Clocktower Square, Rivetworks Depot, Stormbreak
+  Galleon, Sunscorch Ruins, Frostpeak Observatory, Clawtrap Arcade, Rail Runner, Hollowmoor Manor, Canopy Village,
+  Scrapjaw Yard and Tidewater Aquarium. Many have something to hit: Skyhook Dock's cargo winch swings its net across
+  the dock (and a zip line runs down from the moored airship's gondola), Gearworks Foundry's ladle pours molten iron
+  along a channel, Clocktower Square's bell knocks everyone near it over, Rivetworks Depot's cargo cart races down its
+  track, Stormbreak Galleon's wheel heels the ship over
+  and swings the boom across the cabin roof, Castaway Island's X digs up an item, Sunscorch Ruins' sun idol sends a
+  stone ball down its lane, Frostpeak Observatory's snowball cannon fires a volley at your nearest foe, Clawtrap
+  Arcade's pinball bumpers bounce anyone who touches them, Rail Runner's signal lever, the Manor's trapdoor lever,
+  Scrapjaw Yard's magnet crane, the Aquarium's flood valve.
 - **27 items** from chests and crates: weapons, guns, throwables, charms and gadgets, with an item switch to pick
   which ones appear.
 - **Modes**

@@ -11,7 +11,7 @@ static var pending := ""   # a screen to reopen when the menu next loads (back f
 
 const TRACKS := [["menu", "Title Theme"], ["skyhook", "Skyhook Dock"], ["foundry", "Gearworks Foundry"],
 	["clock", "Clocktower Square"], ["depot", "Rivetworks Depot"], ["galleon", "Stormbreak Galleon"],
-	["ruins", "Sunscorch Ruins"], ["frost", "Frostpeak Observatory"], ["arcade", "Clawtrap Arcade"], ["ending", "Ending & Credits"]]
+	["ruins", "Sunscorch Ruins"], ["frost", "Frostpeak Observatory"], ["arcade", "Clawtrap Arcade"], ["rail", "Rail Runner"], ["manor", "Hollowmoor Manor"], ["canopy", "Canopy Village"], ["scrapyard", "Scrapjaw Yard"], ["aquarium", "Tidewater Aquarium"], ["ending", "Ending & Credits"]]
 const TIER_COLORS := [Color(0.36, 0.78, 0.42), Color(1.0, 0.62, 0.2), Color(0.92, 0.3, 0.3)]
 const GREEN := Color(0.78, 0.95, 0.72)
 const BG_WASH := 0.8         # how much deep blue goes over the title painting behind these screens

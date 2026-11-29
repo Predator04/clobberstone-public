@@ -5,9 +5,17 @@
 ## start of its lane while the lane flashes, sweeping along it, then rising and moving to the next.
 ## Once a fight the machine TILTs (Stage.PH_TILT): 5 s of the marquee flashing TILT, the caps and the
 ## floor flashing, then the nine blocks lock into a stepped pyramid (KING OF THE HILL on the marquee,
-## the floor in new colours).
+## the floor in new colours). (2026-11-28) Candy-striped light-pole models on the poles; three pinball bumpers along the
+## south side (_bumpers; Stage.BUMPERS, Sim._bumper_tick): they flash, squash and pop a score when they bounce someone.
 class_name StageArcade
 extends StageClock
+
+# The pinball bumpers (2026-11-28): pb_* (names no other class uses). Per bumper: [root Node3D, the model's Node3D (it
+# squashes), its OmniLight3D, its floor halo's material, its score Label3D].
+var pb: Array = []
+const AP_H := 7.6               # the candy-striped pole model on the poles (its own proportions) ...
+const AP_R := 0.24              # ... its shaft (its base disc still covers the sim's pole)
+const PB_FLASH := 14            # ticks a bumper flashes after a bounce
 
 const CANDY := [Color(0.95, 0.35, 0.4), Color(0.3, 0.62, 0.98), Color(1.0, 0.78, 0.2), Color(0.45, 0.85, 0.45),
 	Color(0.75, 0.45, 0.95), Color(1.0, 0.55, 0.25), Color(0.25, 0.82, 0.82), Color(0.98, 0.5, 0.75), Color(0.6, 0.8, 0.3)]
@@ -38,8 +46,8 @@ func build() -> void:
 	fall.visible = false
 	deck.visible = false
 	_arcade_floor(half)
-	_poles(lay["poles"])
-	_joystick_tops(lay["poles"])
+	_poles(lay["poles"], "arcade_pole", AP_H, AP_R)   # (2026-11-28: candy-striped light poles; the joystick balls only without them)
+	if not PropModels.has("arcade_pole"): _joystick_tops(lay["poles"])
 	var rest := []
 	for p in lay["plats"]:
 		if Stage.is_piston(p): _piston(p, pistons.size())
@@ -49,7 +57,72 @@ func build() -> void:
 	_cabinet(half)
 	_gantry(half)
 	_boardwalk(half)
+	_bumpers()
 	cur = self
+
+# ------------------------------------------------------------------- the pinball bumpers (2026-11-28)
+## Each bumper (PropModels "arcade_bumper", fitted to the sim's body: Stage.BUMPER_R across, Stage.BUMPER_H tall) on a
+## glowing halo ring on the floor, with its own light; a bounce makes it flash, squash and pop "+100".
+func _bumpers() -> void:
+	var r := Stage.BUMPER_R / 1000.0
+	var h := Stage.BUMPER_H / 1000.0
+	for bp in Stage.BUMPERS:
+		var root := Node3D.new()
+		root.position = FighterView.sim_to_world(bp[0], 0, bp[1])
+		cur.add_child(root)
+		var body := Node3D.new()
+		root.add_child(body)
+		if PropModels.has("arcade_bumper"):
+			body.add_child(PropModels.fit("arcade_bumper", Vector3(r * 2.1, h, r * 2.1)))
+		else:
+			_cyl(r * 0.8, r * 0.9, h * 0.5, Vector3(0, h * 0.25, 0), _plain("pb_rubber", Color(0.1, 0.1, 0.12), 0.0, 0.6), Vector3.ZERO, 24, body)
+			_cyl(r, r, h * 0.2, Vector3(0, h * 0.6, 0), _plain("arcade_red", Color(0.92, 0.25, 0.3), 0.0, 0.5), Vector3.ZERO, 24, body)
+			_cyl(r * 0.2, r * 0.9, h * 0.3, Vector3(0, h * 0.85, 0), _plain("arcade_gold", Color(1.0, 0.8, 0.25), 0.3, 0.35), Vector3.ZERO, 24, body)
+		var halo_m := _dk_glow(Color(1.0, 0.85, 0.3), 1.2, 0.55)
+		var keep := cur
+		cur = root
+		var halo := _dk_ring(r + 0.25, 0.16, halo_m)
+		cur = keep
+		halo.position = Vector3(0, 0.03, 0)
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(1.0, 0.75, 0.35)
+		lamp.light_energy = 0.4
+		lamp.omni_range = 4.0
+		lamp.position = Vector3(0, h + 0.4, 0)
+		root.add_child(lamp)
+		var score := Label3D.new()
+		score.text = "+100"
+		score.font_size = 96
+		score.pixel_size = 0.0065
+		score.outline_size = 18
+		score.modulate = Color(1.0, 0.95, 0.4)
+		score.outline_modulate = Color(0.7, 0.1, 0.35)
+		score.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		score.no_depth_test = true
+		score.visible = false
+		root.add_child(score)
+		pb.append([root, body, lamp, halo_m, score])
+
+## The bumpers each frame: after a bounce (its record's O_LAST) a flash of light and colour, a squash and spring back,
+## and (a body bounced, not a loose thing) "+100" floating up; at rest a gentle glow, its lights chasing.
+func _pb_update(s: SimState) -> void:
+	for i in pb.size():
+		var e: Array = pb[i]
+		var last := Sim.obj_last(s, i) if Stage.has_bumpers(s) else -1
+		var k := s.frame - last if last >= 0 else 9999
+		var fl := clampf(1.0 - float(k) / PB_FLASH, 0.0, 1.0)
+		var body: Node3D = e[1]
+		var sq := sin(clampf(float(k) / 10.0, 0.0, 1.0) * PI) * 0.14 if k < 10 else 0.0
+		body.scale = Vector3(1.0 + sq * 0.5, 1.0 - sq, 1.0 + sq * 0.5)
+		(e[2] as OmniLight3D).light_energy = 0.4 + 0.15 * sin(phase_t * 3.0 + i) + 5.0 * fl
+		var hm: StandardMaterial3D = e[3]
+		hm.emission_energy_multiplier = 1.2 + 0.3 * sin(phase_t * 4.0 + i * 2.0) + 4.0 * fl
+		hm.emission = Color(1.0, 0.85, 0.3).lerp(Color(1.0, 0.35, 0.8), fl)
+		var lab: Label3D = e[4]
+		lab.visible = k < 45 and Sim.obj_field(s, i, D.O_OWNER) >= 0
+		if lab.visible:
+			lab.position = Vector3(0, Stage.BUMPER_H / 1000.0 + 0.6 + k * 0.03, 0)
+			lab.modulate.a = clampf(1.0 - (k - 25) / 20.0, 0.0, 1.0)
 
 ## A checkerboard play field inside a candy-striped kerb, on boardwalk planks.
 func _arcade_floor(half: float) -> void:
@@ -311,6 +384,7 @@ func update_phase(s: SimState, delta: float) -> void:
 			tm.emission_energy_multiplier = 0.35 * fk if key == "arcade_tile_a" else 0.35 * (1.0 - fk)
 	if marquee != null and warn: marquee.modulate = Color(1, 0.25, 0.35).lerp(Color(1, 0.95, 0.4), 0.5 + 0.5 * sin(phase_t * 16.0))
 	_update_claw(s)
+	_pb_update(s)
 
 ## Marquee text and floor colours for the normal game (0), the TILT warning (1) and the new game (2).
 func _update_tilt_look(k: int) -> void:
@@ -334,7 +408,7 @@ func _update_tilt_look(k: int) -> void:
 ## The HUD line for the TILT and the new game (main shows it over the usual phase text): [text, colour] or [].
 func phase_text(s: SimState, t: float) -> Array:
 	var w := Stage.shift_warning(s)
-	if w > 0: return ["TILT!  NEW GAME IN %d" % w, Color.from_hsv(fmod(t * 0.7, 1.0), 0.45, 1.0)]
+	if w > 0: return [TranslationServer.translate("TILT!  NEW GAME IN %d") % w, Color.from_hsv(fmod(t * 0.7, 1.0), 0.45, 1.0)]
 	if s.stage_phase != Stage.PH_TILT: return []
 	var cs := Stage.claw_state(s)
 	if cs == 1: return ["THE CLAW!  GET UP ON A BLOCK OR OUT OF ITS LANE!", Color(1, 0.85, 0.3).lerp(Color(1, 1, 0.85), 0.5 + 0.5 * sin(t * 14.0))]

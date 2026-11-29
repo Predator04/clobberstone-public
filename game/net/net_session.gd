@@ -25,7 +25,7 @@
 extends Node
 
 const DEFAULT_PORT := 7777
-const NET_PROTOCOL := 22         # bump whenever the netcode or the sim changes in a way that breaks old builds
+const NET_PROTOCOL := 32      # bump whenever the netcode or the sim changes in a way that breaks old builds
 const DEFAULT_DELAY := 2        # input delay (frames) when nothing has been measured
 const MAX_DELAY := 8            # most a --delay= override may ask for (auto stays within 2..5)
 const MAX_ROLLBACK := 20         # deepest rollback; past it we wait (20: the 2-hop client<->client path at ~150 ms per hop still fits with delay 5)
@@ -412,6 +412,19 @@ func _on_peer_disconnected(id: int) -> void:
 		wanted_name.erase(id)
 		ready_peers.erase(id)
 		full_since = -1
+		# someone was waiting for a seat ("Every seat is taken"): the one that just opened is theirs, as _to_lobby
+		# would do (they used to stay on that notice while a newcomer, or a CPU, took it)
+		if is_host:
+			for w in waiting.keys():
+				var wid: int = w
+				if not (wid in multiplayer.get_peers()) or seat_owner.size() >= want_players: continue
+				for s in 4:
+					if not seat_owner.has(s):
+						seat_owner[s] = wid
+						break
+				waiting.erase(wid)
+				_send(wid, "_rpcz_to_lobby", [gen])
+				break
 		_status(tr("A player left — waiting for %d more player(s)…") % maxi(want_players - seat_owner.size(), 0))
 		_refresh_lobby()
 		return
@@ -1009,6 +1022,9 @@ func _rpc_inputs(g: int, seat: int, start: int, bytes: PackedByteArray, sender_f
 		peer_adv[from] = sender_adv
 	# (inputs that arrive before our start are dropped: we haven't acked them, so they come again)
 	if not started or seat in my_seats: return
+	# a sane packet only: at most MAX_RESEND frames, about now. A modified peer could otherwise send millions of
+	# frames, or frames far in the future, and have this machine store a dictionary entry for each (2026-11-27)
+	if bytes.size() > MAX_RESEND or start < 0 or start > state.frame + MAX_ROLLBACK + MAX_DELAY + 240: return
 	var before: int = last_conf[seat]
 	for i in bytes.size(): _receive(seat, start + i, bytes[i])
 	if is_host and last_conf[seat] > before:
@@ -1031,6 +1047,12 @@ func _confirm_checksums() -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_check(g: int, f: int, sum: int) -> void:
 	var from := multiplayer.get_remote_sender_id()
+	# only a player's checksum counts (a watcher, a peer being turned away, or a client writing to another client
+	# directly could otherwise stop everyone's match with a made-up "out of sync"), and only for frames near now
+	if is_host:
+		if not from in _seat_peers(): return
+	elif from != 1: return
+	if f < 0 or f % SYNC_EVERY != 0 or (state != null and absi(f - state.frame) > 900): return
 	if is_host:
 		for id in _seat_peers():
 			if id != from: _send(id, "_rpc_check_relay", [g, from, f, sum])
@@ -1042,6 +1064,7 @@ func _rpc_check(g: int, f: int, sum: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _rpc_check_relay(g: int, origin: int, f: int, sum: int) -> void:
 	if g != gen: return
+	if f < 0 or f % SYNC_EVERY != 0 or (state != null and absi(f - state.frame) > 900): return
 	if not remote_checks.has(f): remote_checks[f] = {}
 	remote_checks[f][origin] = sum
 	_compare(f)
@@ -1108,6 +1131,7 @@ func _spec_tick() -> void:
 	for s in 4: lim = mini(lim, last_conf[s])
 	var n := 0
 	while spec_state.frame < lim and n < 8:
+		if quit_at <= 0 and main.match_point(spec_state): break   # (the match is decided: watchers stop there too, as the players do, so they see the result; they used to play on into a new round)
 		var f := spec_state.frame + 1
 		var inp := PackedByteArray([0, 0, 0, 0])
 		for s in 4: inp[s] = _input_for(s, f)
@@ -1138,6 +1162,7 @@ func _spec_play() -> void:
 	var steps := 0
 	if spec_playing: steps = 2 if behind > SPEC_BUFFER * 3 else 1
 	for k in steps:
+		if quit_at <= 0 and main.match_point(state): break   # (hold on the decided match, with its result up)
 		var f := state.frame + 1
 		if not spec_buf.has(f): break
 		Sim.step(state, spec_buf[f])
@@ -1380,7 +1405,7 @@ func _build_lobby() -> void:
 	srow.add_child(stage_btns[1])
 	mode_btn = Button.new()
 	mode_btn.custom_minimum_size = Vector2(0, 52)
-	mode_btn.tooltip_text = "Change how a round is won"
+	mode_btn.tooltip_text = tr("Change how a round is won")
 	mode_btn.pressed.connect(_pick_mode)
 	srow.add_child(mode_btn)
 	rules_lbl = UiTheme.body("", 21, true)

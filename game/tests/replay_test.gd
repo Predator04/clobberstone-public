@@ -191,7 +191,9 @@ func _pins_and_stamps() -> void:
 	_check(loose == ReplayStore.KEEP, "only KEEP unpinned replays kept (%d)" % loose)
 	_check(rows[0]["path"] == keep and rows[0]["pinned"], "pinned ones listed first")
 	ReplayStore.set_pinned(keep, false)
-	_check(not FileAccess.file_exists(keep), "unpinned: rotated out as the oldest")
+	_check(FileAccess.file_exists(keep), "unpinned: kept for now (it can be pinned again; it used to be deleted on the spot)")
+	ReplayStore._prune()   # (what saving the next match does)
+	_check(not FileAccess.file_exists(keep), "unpinned: rotated out as the oldest when the next match is saved")
 	# the stamp: other builds, older format, changed sim, broken
 	var p := _tiny("stamp")
 	_check(ReplayStore.load_replay(p).get("ok", false), "fresh replay playable")

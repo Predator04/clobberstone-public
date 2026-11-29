@@ -302,6 +302,7 @@ static func unlock_hint(key: String) -> String:
 ## Record something that happened; checks challenges, pays coins and saves.
 static func event(name: String, data: Dictionary = {}) -> void:
 	_ensure()
+	_weekly_roll()   # (a new week's baseline is taken before this event counts: the week's first fight used to go into the baseline, so "win 10" needed 11)
 	if _log(): print("[progress] ", name, " ", data)
 	var st: Dictionary = _d["stats"]
 	var fid: String = str(data.get("fid", ""))
@@ -574,13 +575,19 @@ static func p1_counts(kind: String) -> bool:
 ## counted gives its own PROGRESS_FILE.
 const DEBUG_ARGS := ["--ui-shot", "--shot", "--moves-shot", "--rp-shot", "--round-end-test", "--match-over-test",
 	"--cutin-test", "--gear-test", "--power-test", "--route-test", "--ending-test", "--boss", "--idol", "--idol-gaze",
-	"--idol-sunfall", "--gauntlet", "--rival-test", "--mutators", "--perf-log", "--stage-time", "--fight-time", "--hitboxes", "--cam-dist", "--no-hud", "--bot"]
+	"--idol-sunfall", "--gauntlet", "--rival-test", "--mutators", "--perf-log", "--stage-time", "--fight-time", "--hitboxes", "--cam-dist", "--no-hud", "--bot",
+	"--daily-fight", "--daily-date"]   # (test arguments that skip Daily Brawl fights or pick its date: not progress)
 static var _debug := -1
 
 static func debug_run() -> bool:
 	if _debug < 0:
 		_debug = 0
 		if OS.get_environment("PROGRESS_FILE") == "":
+			# a test script running the game (godot --script tests/...) never counts toward the player's own save:
+			# a test that wants progress names its own file with PROGRESS_FILE (2026-11-27: tests that played a
+			# fight through the menu had added fights and coins to the real progress.cfg)
+			var ml := Engine.get_main_loop()
+			if ml != null and ml.get_script() != null: _debug = 1
 			for a in OS.get_cmdline_user_args():
 				var flag := a.get_slice("=", 0)
 				if DEBUG_ARGS.has(flag): _debug = 1
@@ -831,7 +838,7 @@ static func mix(a: String, b: String) -> Dictionary:
 	if not r.is_empty() and (_d["recipes_found"] as Array).has(r["id"]):
 		return {"ok": false, "made": "", "cost": 0, "msg": TranslationServer.translate("You already make the %s from these.") % item_label(str(r["out"]))}
 	var cost: int = int(r["cost"]) if not r.is_empty() else MIX_FAIL_COST
-	if coins() < cost: return {"ok": false, "made": "", "cost": cost, "msg": TranslationServer.translate("Not enough coins: %d needed.") % cost}
+	if coins() < cost: return {"ok": false, "made": "", "cost": 0, "need": cost, "msg": TranslationServer.translate("Not enough coins: %d needed.") % cost}   # ("cost" is what was spent: nothing. The bench keeps the two parts)
 	_d["coins"] = coins() - cost
 	_d["spent"] = int(_d.get("spent", 0)) + cost
 	_add("mixes", 1)
@@ -1142,8 +1149,9 @@ static func daily_plan(date := "") -> Dictionary:
 	var fid: String = ids[rng.randi() % ids.size()]
 	var stages: Array = []
 	var ns: int = Stage.STAGES.size()
-	while stages.size() < mini(DAILY_FIGHTS, ns):
-		var st := rng.randi() % ns
+	var nb: int = mini(ns, DAILY_BASE_STAGES)   # (the first eight; newer stages come in at the end, below)
+	while stages.size() < mini(DAILY_FIGHTS, nb):
+		var st := rng.randi() % nb
 		if not stages.has(st): stages.append(st)
 	var foes: Array = []
 	var others: Array = ids.filter(func(x): return str(x) != fid)
@@ -1167,9 +1175,18 @@ static func daily_plan(date := "") -> Dictionary:
 	if rng.randf() < DAILY_PARTY_CHANCE:
 		var pk := 1 + rng.randi() % (DAILY_FIGHTS - 1)
 		party[pk] = 1 + rng.randi() % (Sim.PARTY_NAMES.size() - 1)
+	# a stage newer than the first eight (Rail Runner, Hollowmoor Manor, Canopy Village, Scrapjaw Yard, Tidewater Aquarium...) takes one fight's place on about a third of
+	# days: drawn after everything else, so the other days keep exactly the run they always had (a new stage joining
+	# only changes which newer stage those days get)
+	if ns > nb and rng.randf() < DAILY_NEW_STAGE_CHANCE:
+		var nst := nb + rng.randi() % (ns - nb)
+		var slot := rng.randi() % stages.size()
+		if not stages.has(nst): stages[slot] = nst
 	return {"date": date, "fid": fid, "stages": stages, "foes": foes, "levels": [0.45, 0.6, 0.72], "mutator": mut, "party": party}
 
 const DAILY_PARTY_CHANCE := 0.4
+const DAILY_BASE_STAGES := 8          # the stages the Daily drew from before Rail Runner (Stage.RAIL_STAGE) came
+const DAILY_NEW_STAGE_CHANCE := 0.34
 ## The Daily's party mode for fight k (0-based; Sim.PARTY_NONE for a normal fight).
 static func daily_party(plan: Dictionary, k: int) -> int:
 	var p: Array = plan.get("party", [])
@@ -1299,6 +1316,9 @@ static func _clean(k: String, v: Variant) -> Variant:
 					elif want is String: r[str(rk)] = str(x) if (x is String or x is StringName) else ""
 					elif want is int or SaveFile.is_num(x): r[str(rk)] = maxi(0, SaveFile.as_int(x))
 					elif x is String: r[str(rk)] = str(x).left(64)
+					# ("mastery": the milestone ids already paid. A list: dropped here before 2026-11-27, so every
+					# milestone was paid again, coins and toasts, the first time a fighter did anything after a restart)
+					elif x is Array: r[str(rk)] = SaveFile.str_array(x)
 				pf[str(fid)] = r
 			return pf
 		"daily_friends":

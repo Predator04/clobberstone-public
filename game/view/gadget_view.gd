@@ -329,28 +329,35 @@ func _draw_ropes(s: SimState, views: Array) -> void:
 			ropes.erase(k)
 
 ## The drum's shockwave and the Storm Blade's crackle, started off the sim (a beat's startup frame).
+## Once per swing: _swing_fired remembers the swing that has sounded until the fighter winds up the next one. (It was
+## keyed on the frame the swing started, worked out from the move's own frame counter; that counter stands still
+## through hitstop while the sim's frame goes on, so the key changed every frame of a hit and the Storm Blade's zap
+## played five to seven times per blow, every frame in the KO slow motion.)
+var _swing_fired := {}   # seat -> the move whose sound has played in the swing under way
 func _draw_rings(s: SimState, views: Array) -> void:
 	for p in s.fighters.size():
 		var f: PackedInt32Array = s.fighters[p]
-		if f[D.F_ACTIVE] == 0 or f[D.F_STATE] != D.S_ATTACK or f[D.F_MOVE] < Sim.ITEM_MOVE_BASE or p >= views.size(): continue
+		if f[D.F_ACTIVE] == 0 or f[D.F_STATE] != D.S_ATTACK or f[D.F_MOVE] < Sim.ITEM_MOVE_BASE or p >= views.size():
+			_swing_fired.erase(p)
+			continue
 		var m: Dictionary = Sim._move_def(f)
 		var nm: String = m["name"]
-		var started: int = s.frame - (f[D.F_SFRAME] - int(m["startup"]))
-		if nm == "drum" and f[D.F_SFRAME] >= int(m["startup"]) and int(last_drum.get(p, -1)) != started:
-			last_drum[p] = started
+		if f[D.F_SFRAME] < int(m["startup"]):   # (winding up: a new swing)
+			_swing_fired.erase(p)
+			continue
+		if str(_swing_fired.get(p, "")) == nm: continue
+		_swing_fired[p] = nm
+		if nm == "drum":
 			var r := _ring(0.9, 1.0, _mat("g_shock", Color(1.0, 0.95, 0.5), 0.0, 1.0, Color(1.0, 0.85, 0.3), 3.0, 0.7), views[p].position + Vector3(0, 0.3, 0))
 			add_child(r)
 			rings.append([r, 0.0])
 			_sfx("bell", 2.0)
 			_sfx("hit_heavy", -2.0)
-		elif nm == "sword3" and Sim._holding(s, f, Sim.IK_STORMBLADE) and f[D.F_SFRAME] >= int(m["startup"]) and int(last_storm.get(p, -1)) != started:
-			last_storm[p] = started
+		elif nm == "sword3" and Sim._holding(s, f, Sim.IK_STORMBLADE):
 			_sfx("zap", 1.0)
-		elif nm == "fan" and f[D.F_SFRAME] >= int(m["startup"]) and int(last_storm.get(100 + p, -1)) != started:
-			last_storm[100 + p] = started
+		elif nm == "fan":
 			_sfx("whoosh_big", 0.0)
-		elif nm == "hook" and f[D.F_SFRAME] >= int(m["startup"]) and int(last_storm.get(200 + p, -1)) != started:
-			last_storm[200 + p] = started
+		elif nm == "hook":
 			_sfx("clank", -2.0)
 	var dt := get_process_delta_time()
 	for k in range(rings.size() - 1, -1, -1):

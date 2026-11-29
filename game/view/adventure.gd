@@ -180,6 +180,11 @@ const THEMES := [
 	["sands", "THE SUNSCORCH SANDS", [5, 3], "bombs"],
 	["midway", "THE NEON MIDWAY", [7, 2], "big_heads"],
 	["skies", "THE HIGH WINDS", [0, 4], "low_gravity"],
+	["rails", "THE RAIL LINE", [8, 3], "turbo"],
+	["manor", "THE HAUNTED HALLS", [9, 2], "low_gravity"],
+	["canopy", "THE TREETOP TRAIL", [10, 5], "frenzy"],
+	["scrap", "THE SCRAP HEAP", [11, 1], "bombs"],
+	["aqua", "THE DEEP BLUE", [12, 4], "low_gravity"],
 ]
 const THEME_STAGE_ODDS := 0.75
 const THEME_TWIST_ODDS := 0.4
